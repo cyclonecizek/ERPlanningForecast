@@ -1,1 +1,1 @@
-{"obs":{"winds":{"filled":8,"failed":0,"pending":4},"ltg":{"filled":8,"failed":0,"pending":4},"mrms":{"filled":12,"failed":0,"pending":1},"metar":{"ok":true}},"guidance":{"skipped":"between issue times"},"pairs":46159,"updated":"2026-11-30T15:47:53.383360+00:00"}
+{"obs":{"winds":{"filled":8,"failed":0,"pending":12},"ltg":{"filled":8,"failed":0,"pending":12},"mrms":{"filled":12,"failed":0,"pending":5},"metar":{"ok":true}},"guidance":{"issue":"2026-12-01T07:00:00+00:00","sources":24},"pairs":43135,"updated":"2026-12-01T07:06:58.129077+00:00"}
