@@ -15,6 +15,12 @@ const lDate = ms => { const p = lp(ms); return `${p.d} ${MON[p.mo - 1]} ${p.y}`;
 const lHM = ms => { const p = lp(ms); return `${lpad(p.h)}${lpad(p.mi)}`; };
 const zHM = ms => { const d = new Date(ms); return `${lpad(d.getUTCHours())}${lpad(d.getUTCMinutes())}`; };
 const winText = (a, b) => a && b ? `${lDate(a)} / ${lHM(a)} – ${lHM(b)}L (${zHM(a)} – ${zHM(b)}Z)` : "–";
+/* the windows the header lists: primary and backups still ahead (a window that closed over 30 min ago is
+   dropped, so a reissue after a scrub shows the remaining days); the primary when all have passed */
+function hdrWins(){
+  const ws = (L.windows || []).filter(w => w && w.a && w.b), t0 = Date.now() - 30*60e3, live = ws.filter(w => w.b >= t0);
+  return live.length ? live : ws.slice(0, 1);
+}
 const issuedText = ms => `${lDate(ms)} / ${lHM(ms)}L (${zHM(ms)}Z)`;
 function toInput(ms){ if (!ms) return ""; const p = lp(ms); return `${p.y}-${lpad(p.mo)}-${lpad(p.d)}T${lpad(p.h)}:${lpad(p.mi)}`; }
 function fromInput(v){
@@ -266,8 +272,12 @@ function dayData(i){
   const d = derive(i), ov = (L.days[i] && L.days[i].ov) || {}, out = { ...d };
   for (const f of OV_FIELDS) if (ov[f] !== undefined) out[f] = ov[f];
   if (ov.clouds) out.clouds = ov.clouds;
+  /* the editor keeps the forecaster's layers as entered, a new blank one included, so the rows line up with
+     ov.clouds; the products only show layers with a type */
+  const edl = ov.clouds && ov.clouds.length ? ov.clouds : null;
   out.clouds = (out.clouds || []).filter(c => c.type && c.type !== "None").slice(0, 3);
   if (!out.clouds.length) out.clouds = [{ type:"None", cov:"", base:null, tops:null }];
+  out.cloudsEd = edl || out.clouds;
   out.risk = { ...(d.risk || {}) };
   for (const r of L.risks){ if (ov.risk && ov.risk[r.id]) out.risk[r.id] = ov.risk[r.id]; else if (!out.risk[r.id]) out.risk[r.id] = "Low"; }
   out.showSeg = !(L.days[i] && L.days[i].showSeg === false);
@@ -336,7 +346,7 @@ function productHTML(logo){
       ${logo ? `<img src="data:image/png;base64,${logo.b64}" alt="45th Weather Squadron">` : `<img src="${LOGO_SRC}" alt="45th Weather Squadron" onerror="this.remove()">`}
       <div class="lm-title"><p class="lm-kicker">45th Weather Squadron</p><h1>Launch Mission Execution Forecast</h1>
         <div class="lm-mission"><b>${hesc(missionLabel() || "Mission name")}</b><span>${hesc(L.vehicle || "")}${pad ? " · " + pad.name : ""}</span></div></div>
-      <div class="lm-meta"><div><span>Issued</span><b>${issuedText(issued)}</b></div><div><span>Launch window</span><b>${winText(W0.a, W0.b)}</b></div></div>
+      <div class="lm-meta"><div><span>Issued</span><b>${issuedText(issued)}</b></div><div><span>Launch window</span><b>${hdrWins().map(w => winText(w.a, w.b)).join("<br>") || "–"}</b></div></div>
     </header>
     <section class="lm-disc"><h3>Forecast discussion</h3><p>${hesc(L.discussion || "").replace(/\n/g, "<br>")}</p></section>
     ${(L.windows || []).map((w, i) => day(i, w)).join("")}
@@ -363,7 +373,7 @@ const LM_CSS = `.edgrid .u select{flex:1;width:100%;min-width:0;border:1px solid
 .lg-pov{display:table-cell}.lg-pov .lg-pct{display:inline-block;width:62px;font-size:21px;border-right:1px solid #000;margin:-4px 10px -4px -7px;padding:7px 0 7px 8px}
 .lg-wx{width:36%}.lg-wx p b{min-width:128px;white-space:nowrap}.lg-wx p span.one{white-space:nowrap}.lg-wx p span.sm{font-size:11px}.lg-wx p span.xs{font-size:9.5px}.lg-cl{border-left:1px dotted #000!important}.lg-clh{text-align:center;font-weight:700;margin-bottom:2px}.lg-cl table{width:100%;border-collapse:collapse}.lg-cl th,.lg-cl td{border:0!important;padding:1px 3px!important;text-align:left;font-size:12px}.lg-cl th{font-weight:400;font-size:10px;white-space:nowrap}
 .lg-rk{width:30%}.lg-pov .lg-pct.tr{width:auto;min-width:98px;padding-right:10px;font-size:18px;white-space:nowrap}.lg-rk.many p{margin:0;font-size:11.5px}.lg-rk p{justify-content:space-between}.lg-fn p{margin:2px 0;font-style:italic;font-size:10.5px}.lg-faq{text-align:center}.lg-faq a{color:#0645C4}.lg-next{font-size:13px}
-.schline{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin:2px 0 8px}.schline .mut{font-size:12px;flex-basis:100%}.fileb{position:relative;overflow:hidden;cursor:pointer}.fileb input{position:absolute;inset:0;opacity:0;cursor:pointer}.pdffmt{display:inline-flex;gap:6px;align-items:center;font-size:13px;color:var(--ink-2)}.pdffmt select{border:1px solid var(--rule);border-radius:7px;padding:5px 7px;background:var(--panel);color:var(--ink)}.sealrow{margin:6px 0 0;text-align:right}.sealrow .fileb{position:relative;overflow:hidden;padding:2px 8px;font-size:12px}.sealrow .fileb input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.pdfcsv{display:inline-flex;align-items:center;gap:4px;font-size:13px;margin-left:2px}.schline{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin:2px 0 8px}.schline .mut{font-size:12px;flex-basis:100%}.fileb{position:relative;overflow:hidden;cursor:pointer}.fileb input{position:absolute;inset:0;opacity:0;cursor:pointer}.pdffmt{display:inline-flex;gap:6px;align-items:center;font-size:13px;color:var(--ink-2)}.pdffmt select{border:1px solid var(--rule);border-radius:7px;padding:5px 7px;background:var(--panel);color:var(--ink)}.sealrow{margin:6px 0 0;text-align:right}.sealrow .fileb{position:relative;overflow:hidden;padding:2px 8px;font-size:12px}.sealrow .fileb input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .lm{font-family:"Barlow","Segoe UI",Arial,sans-serif;color:#13202E;background:#fff;max-width:900px;margin:0 auto;border-radius:14px;overflow:hidden;box-shadow:0 1px 0 #D4DBDF}
 .lm-head{display:grid;grid-template-columns:auto 1fr auto;gap:18px;align-items:center;padding:20px 24px;background:linear-gradient(120deg,#0B1D33 0%,#123457 60%,#1C4A73 100%);color:#fff}
 .lm-head img{height:92px;width:auto;filter:drop-shadow(0 2px 4px rgba(0,0,0,.35))}
@@ -394,7 +404,7 @@ const LM_CSS = `.edgrid .u select{flex:1;width:100%;min-width:0;border:1px solid
 /* ---------- exports ---------- */
 function fieldRows(){
   const pad = PADS.find(p => p.id === L.pad) || PADS[2], W0 = (L.windows || [])[0] || {}, out = [];
-  out.push(["Mission", missionLabel()], ["Vehicle", L.vehicle], ["Pad", pad.full], ["Issued", issuedText(L.issued || Date.now())], ["Launch window", winText(W0.a, W0.b)], ["Forecast discussion", L.discussion]);
+  out.push(["Mission", missionLabel()], ["Vehicle", L.vehicle], ["Pad", pad.full], ["Issued", issuedText(L.issued || Date.now())], ["Launch window", hdrWins().map(w => winText(w.a, w.b)).join("; ") || "–"], ["Forecast discussion", L.discussion]);
   (L.windows || []).forEach((w, i) => {
     const D = dayData(i), lab = winLabel(i);
     out.push([`${lab} window`, winText(w.a, w.b)], [`${lab} PoV`, D.povText]);
@@ -551,7 +561,7 @@ function pdfLMEF(logo){
   const gauge = (cx, cy, r, pct, col) => { cs.push(`${rgbf([230,235,237])} RG 9 w`); arc(cx, cy, r, 0, 360); if (pct > 0){ cs.push(`${rgbf(col)} RG 9 w 1 J`); arc(cx, cy, r, 0, 360*Math.min(100, pct)/100); } };
   const pad = PADS.find(p => p.id === L.pad) || PADS[2], W0 = (L.windows || [])[0] || {};
   const header = full => {
-    const hh = full ? 104 : 46; rect(0, 0, W, hh, [13,32,56]); rect(0, hh - 3, W, 3, [251,185,64]);
+    const hw = hdrWins(), hh = full ? 104 + Math.max(0, hw.length - 3)*11 : 46; rect(0, 0, W, hh, [13,32,56]); rect(0, hh - 3, W, 3, [251,185,64]);
     let tx = M;
     if (logo){ const lh = full ? 76 : 32, lw = lh*logo.rw/logo.rh; cs.push(`q ${f(lw)} 0 0 ${f(lh)} ${f(M)} ${f(Hp - (full ? 14 : 7) - lh)} cm /Im1 Do Q`); tx = M + lw + 14; }
     if (full){
@@ -560,7 +570,7 @@ function pdfLMEF(logo){
       text(missionLabel() || "Mission name", tx, 68, 13, { bold:true, color:[255,255,255] });
       text(`${L.vehicle || ""}  |  ${pad.full}`, tx, 84, 9, { color:[205,216,226] });
       text("ISSUED", W - M, 30, 6.5, { bold:true, align:"r", color:[170,186,201] }); text(issuedText(L.issued || Date.now()), W - M, 41, 8.5, { align:"r", color:[255,255,255] });
-      text("LAUNCH WINDOW", W - M, 58, 6.5, { bold:true, align:"r", color:[170,186,201] }); text(winText(W0.a, W0.b), W - M, 69, 8.5, { align:"r", color:[255,255,255] });
+      text("LAUNCH WINDOW", W - M, 58, 6.5, { bold:true, align:"r", color:[170,186,201] }); (hw.length ? hw : [W0]).forEach((w, k) => text(winText(w.a, w.b), W - M, 69 + k*11, 8.5, { align:"r", color:[255,255,255] }));
     } else { text(`Launch Mission Execution Forecast: ${missionLabel()} (continued)`, tx, 28, 11, { bold:true, color:[255,255,255] }); }
     return hh;
   };
@@ -635,14 +645,16 @@ function pdfLMEFLegacy(logo, seal){
   const rk = risksOn(), links = [];
   /* header */
   const header = cont => {
-    const hh = cont ? 44 : 100; box(X0, 16, X1 - X0, hh);
+    const hw = hdrWins(), hh = cont ? 44 : 100 + Math.max(0, hw.length - 1)*15; box(X0, 16, X1 - X0, hh);
     const ih = cont ? 34 : 86;
     if (seal) { const sw = ih*seal.rw/seal.rh; cs.push(`q ${f(sw)} 0 0 ${f(ih)} ${f(X0 + 8)} ${f(Hp - 16 - (hh - ih)/2 - ih)} cm /Im2 Do Q`); }
     if (logo) { const lw2 = ih*logo.rw/logo.rh; cs.push(`q ${f(lw2)} 0 0 ${f(ih)} ${f(X1 - 8 - lw2)} ${f(Hp - 16 - (hh - ih)/2 - ih)} cm /Im1 Do Q`); }
     const tx = seal ? X0 + 132 : X0 + 14;
     if (cont){ text(`Launch Mission Execution Forecast: ${missionLabel()} (continued)`, tx, 43, 13, "b"); return 16 + hh; }
     text("Launch Mission Execution Forecast", tx, 42, 17, "b");
-    [["Mission", missionLabel()], ["Issued", legacyTimes(L.issued || Date.now())], ["Valid", W0.a ? legacyTimes(W0.a, W0.b) : ""]].forEach(([k, v], n) => { text(`${k}:`, tx, 60 + n*15, 11, "b"); text(v, tx + 62, 60 + n*15, 11); });
+    [["Mission", missionLabel()], ["Issued", legacyTimes(L.issued || Date.now())], ["Valid", W0.a ? legacyTimes(W0.a, W0.b) : ""]].forEach(([k, v], n) => { text(`${k}:`, tx, 60 + n*15, 11, "b"); if (k !== "Valid") text(v, tx + 62, 60 + n*15, 11); });
+    /* every window still ahead, one line each (primary, then backups) */
+    hw.forEach((w, k) => text(legacyTimes(w.a, w.b), tx + 62, 90 + k*15, 11));
     return 16 + hh;
   };
   let y = header(false);
@@ -707,6 +719,96 @@ function pdfLMEFLegacy(logo, seal){
   pages.push(cs);
   return pdfAssemble(pages.map(p => p.join("\n")), logo, W, Hp, { image2: seal || null, links });
 }
+/* ---------- Word (.docx): the legacy layout as an editable Word table ----------
+   Built by hand (WordprocessingML in a zip, like the Excel export), so it needs no library and works offline.
+   Same content as the legacy PDF: seal and logo header, every window still ahead, the discussion, one section
+   per window, the notes and the next forecast. */
+async function imageBytes(src, dataUrl){
+  try {
+    if (dataUrl){ const bin = atob(dataUrl.split(",")[1]); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      const mime = dataUrl.slice(5, dataUrl.indexOf(";")); return { bytes:u, ext: /jpe?g/i.test(mime) ? "jpeg" : /gif/i.test(mime) ? "gif" : "png" }; }
+    const r = await fetch(src); if (!r.ok) return null;
+    const u = new Uint8Array(await r.arrayBuffer()); return { bytes:u, ext: u[0] === 0xFF && u[1] === 0xD8 ? "jpeg" : "png" };
+  } catch (e) { return null; }
+}
+async function docxLMEF(logo, seal){
+  const x = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const rk = risksOn(), hasRk = rk.length > 0;
+  /* column widths in twips (10,800 = 7.5 in between 0.5 in margins) */
+  const SIDE = 560, COLS = hasRk ? [3700, 3840, 2700] : [4700, 5540], TOT = SIDE + COLS.reduce((a, b) => a + b, 0);
+  const run = (t, o = {}) => `<w:r><w:rPr>${o.b ? "<w:b/>" : ""}${o.i ? "<w:i/>" : ""}${o.sup ? '<w:vertAlign w:val="superscript"/>' : ""}${o.color ? `<w:color w:val="${o.color}"/>` : ""}${o.u ? '<w:u w:val="single"/>' : ""}<w:sz w:val="${o.sz || 20}"/></w:rPr><w:t xml:space="preserve">${x(t)}</w:t></w:r>`;
+  const par = (runs, o = {}) => `<w:p><w:pPr>${o.tabs ? `<w:tabs>${o.tabs.map(t => `<w:tab w:val="${t < 0 ? "right" : "left"}" w:pos="${Math.abs(t)}"/>`).join("")}</w:tabs>` : ""}<w:spacing w:before="${o.before || 0}" w:after="${o.after ?? 0}"/>${o.jc ? `<w:jc w:val="${o.jc}"/>` : ""}</w:pPr>${runs}</w:p>`;
+  const tab = "<w:r><w:tab/></w:r>";
+  const cell = (w, body, o = {}) => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${o.span > 1 ? `<w:gridSpan w:val="${o.span}"/>` : ""}${o.vm ? `<w:vMerge${o.vm === "restart" ? ' w:val="restart"' : ""}/>` : ""}${o.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.fill}"/>` : ""}${o.dir ? `<w:textDirection w:val="${o.dir}"/>` : ""}<w:vAlign w:val="${o.va || "top"}"/></w:tcPr>${body || par("")}</w:tc>`;
+  const row = (cells, h) => `<w:tr>${h ? `<w:trPr><w:cantSplit/><w:trHeight w:val="${h}"/></w:trPr>` : "<w:trPr><w:cantSplit/></w:trPr>"}${cells}</w:tr>`;
+  const borders = `<w:tblBorders>${["top","left","bottom","right","insideH","insideV"].map(b => `<w:${b} w:val="single" w:sz="6" w:space="0" w:color="000000"/>`).join("")}</w:tblBorders>`;
+  const table = (grid, rows, o = {}) => `<w:tbl><w:tblPr><w:tblW w:w="${grid.reduce((a, b) => a + b, 0)}" w:type="dxa"/><w:tblLayout w:type="fixed"/>${o.noBorder ? "" : borders}<w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${grid.map(g => `<w:gridCol w:w="${g}"/>`).join("")}</w:tblGrid>${rows}</w:tbl>`;
+  /* images: the seal on the left, the 45 WS logo on the right */
+  const media = [], rels = [];
+  const img = (im, name, hIn) => {
+    if (!im) return "";
+    const id = `rIdImg${media.length + 1}`, n = media.length + 1, file = `${name}.${im.ext}`;
+    media.push([`word/media/${file}`, im.bytes]); rels.push(`<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${file}"/>`);
+    const cy = Math.round(hIn*914400), cx = Math.round(cy*(im.rw && im.rh ? im.rw/im.rh : 1));
+    return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${n}" name="${name}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${n}" name="${file}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+  };
+  const sealIm = seal ? await imageBytes(SEAL_SRC, localStorage.getItem("lmef:seal")) : null;
+  if (sealIm && seal){ sealIm.rw = seal.rw; sealIm.rh = seal.rh; }
+  const logoIm = logo && logo.png ? { bytes:logo.png, ext:"png", rw:logo.rw, rh:logo.rh } : null;
+  /* header: seal | title, mission, issued, valid (every window still ahead) | logo */
+  const hw = hdrWins(), tabs = [1100];
+  const mid = par(run("Launch Mission Execution Forecast", { b:true, sz:34 }), { after:80 })
+    + par(run("Mission:", { b:true, sz:22 }) + tab + run(missionLabel(), { sz:22 }), { tabs })
+    + par(run("Issued:", { b:true, sz:22 }) + tab + run(legacyTimes(L.issued || Date.now()), { sz:22 }), { tabs })
+    + hw.map((w, k) => par((k ? "" : run("Valid:", { b:true, sz:22 })) + tab + run(legacyTimes(w.a, w.b), { sz:22 }), { tabs })).join("");
+  const HG = [1700, TOT - 3400, 1700];
+  const head = table(HG, row(cell(HG[0], par(img(sealIm, "seal", 0.95), { jc:"center" }), { va:"center" }) + cell(HG[1], mid, { va:"center" }) + cell(HG[2], par(img(logoIm, "logo", 0.95), { jc:"center" }), { va:"center" })));
+  /* the body: one table, like the legacy PDF */
+  const grid = [SIDE, ...COLS], span = COLS.length;
+  let body = row(cell(TOT, par(run("Forecast Discussion: ", { b:true, sz:21 }) + run(L.discussion || "", { sz:21 })), { span: span + 1 }));
+  (L.windows || []).forEach((w, i) => {
+    const D = dayData(i), fill = i === 0 ? "ABB7C6" : "D5DBE3", side = i === 0 ? "Launch Day" : winLabel(i).replace(/\b([a-z])/g, c => c.toUpperCase());
+    const clouds = (D.clouds || []).filter(c => c.type && c.type !== "None").slice(0, 3), lift = `${windsName()} (${(L.liftoff && L.liftoff.h) || 200}’)`;
+    const sideCell = vm => cell(SIDE, vm === "restart" ? par(run(side, { b:true, sz:24 }), { jc:"center" }) : "", { vm, fill, dir:"btLr", va:"center" });
+    body += row(sideCell("restart") + cell(TOT - SIDE, par(run("Probability of Violating Weather Constraints", { b:true, sz:21 }) + (i === 0 ? run("1", { b:true, sup:true, sz:21 }) : ""), { jc:"center" }), { span, fill }));
+    body += row(sideCell("cont") + cell(TOT - SIDE, par(run(D.povText || "–", { b:true, sz: D.trend ? 34 : 40 }) + run("      Primary Concerns: ", { b:true, sz:21 }) + run(String(D.concerns || "None").split(/\s*,\s*/).join(", "), { sz:21 })), { span, va:"center" }));
+    body += row(sideCell("cont") + cell(COLS[0] + COLS[1], par(run("Weather Conditions", { b:true, sz:21 }), { jc:"center" }), { span:2, fill }) + (hasRk ? cell(COLS[2], par(run("Additional Risk Criteria", { b:true, sz:21 }) + (i === 0 ? run("2", { b:true, sup:true, sz:21 }) : ""), { jc:"center" }), { fill }) : ""));
+    const wxTabs = [1640], w9 = { sz:18 }, b9 = { b:true, sz:18 };
+    const wx = par(run("Weather/Visibility:", b9) + tab + run(`${D.wx || "-"} / ${D.vis || "-"}`, w9), { tabs:wxTabs, after:80 })
+      + par(run("Temp/Humidity:", b9) + tab + run(`${D.temp || "-"} / ${D.rh || "-"}`, w9), { tabs:wxTabs, after:80 })
+      + par(run(`${lift}:`, b9) + tab + run(D.wind || "-", w9), { tabs:wxTabs });
+    const CW = COLS[1] - 200, cw = [Math.round(CW*0.29), Math.round(CW*0.26), Math.round(CW*0.225)]; cw.push(CW - cw[0] - cw[1] - cw[2]);
+    const ctab = par(run("Clouds", { b:true }), { jc:"center", after:40 }) + table(cw,
+      row(["Type", "Coverage", "Base (ft)", "Tops (ft)"].map((h, k) => cell(cw[k], par(run(h, { b:true, sz:16 }), { jc:"center" }))).join(""))
+      + (clouds.length ? clouds : [{ type:"None" }]).map(c => row([c.type || "", c.cov || "", c.base ? Number(c.base).toLocaleString("en-US") : "", c.tops ? Number(c.tops).toLocaleString("en-US") : ""].map((v, k) => cell(cw[k], par(run(v, { sz:17 }), { jc:"center" }))).join(""))).join(""));
+    const rkc = hasRk ? rk.map(r => par(run(`${r.name}:`, { b:true, sz:16 }) + tab + run((D.risk || {})[r.id] || "Low", { sz:16 }), { tabs:[-(COLS[2] - 170)], after:60 })).join("") : "";
+    body += row(sideCell("cont") + cell(COLS[0], wx) + cell(COLS[1], ctab + par("")) + (hasRk ? cell(COLS[2], rkc) : ""));
+  });
+  /* notes and the next forecast */
+  const notes = par(run("1. The Probability of Violation (PoV) is the chance of a local safety or customer constraint violation occurring any random time during the launch window.", { i:true, sz:16 }), { after:40 })
+    + (hasRk ? par(run("2. Additional Risk Criteria, which are not included in the PoV, are mission-specific constraints that may not include all phenomena within each risk factor.", { i:true, sz:16 }), { after:40 }) : "")
+    + par(run("See Launch FAQ ", { b:true, i:true, sz:16 }) + `<w:hyperlink r:id="rIdFaq">${run(FAQ_URL, { color:"0563C1", u:true, sz:16 })}</w:hyperlink>` + run(" for more information", { b:true, i:true, sz:16 }), { jc:"center" });
+  body += row(cell(SIDE, par(run("Notes", { b:true, sz:20 }), { jc:"center" }), { dir:"btLr", va:"center" }) + cell(TOT - SIDE, notes, { span }));
+  body += row(cell(SIDE + COLS[0], par(run("Next Forecast Will Be Issued", { b:true, sz:21 })), { span:2 }) + cell(TOT - SIDE - COLS[0], par(run(L.next || "As Required", { sz:21 })), { span: span - 1 }));
+  rels.push(`<Relationship Id="rIdFaq" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${x(FAQ_URL)}" TargetMode="External"/>`);
+  rels.push(`<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`);
+  const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${head}${par("")}${table(grid, body)}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="360" w:footer="360" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial" w:eastAsia="Arial"/><w:sz w:val="20"/><w:szCs w:val="20"/><w:lang w:val="en-US"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>`;
+  const exts = [...new Set(media.map(m => m[0].split(".").pop()))];
+  const types = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${exts.map(e => `<Default Extension="${e}" ContentType="image/${e}"/>`).join("")}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`;
+  const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+  const core = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${x(`Launch Mission Execution Forecast: ${missionLabel()}`)}</dc:title><dc:creator>45th Weather Squadron</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`;
+  const files = [
+    ["[Content_Types].xml", types],
+    ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`],
+    ["docProps/core.xml", core],
+    ["word/document.xml", doc],
+    ["word/styles.xml", styles],
+    ["word/_rels/document.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.join("")}</Relationships>`],
+    ...media
+  ];
+  return new Blob([zip(files)], { type:"application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+}
 /* optional seal for the left of the legacy header, kept on this computer */
 let SEAL_IMG;
 async function loadSeal(){
@@ -764,7 +866,7 @@ const SETUP_HTML = `
 const PRODUCT_HTML = `
 <section class="panel lmprod" id="lmProduct" aria-label="LMEF product">
   <div class="lmprodhead"><h2>LMEF product</h2><span class="mut">Built from the forecast above. Type in a field to override it for the product; ↺ goes back to the forecast.</span>
-    <div class="actions"><button class="btn" id="lmCsv">CSV</button><button class="btn" id="lmXlsx">Excel</button><button class="btn" id="lmHtml">HTML</button><label class="pdffmt">PDF format <select id="lmPdfFmt"><option value="legacy">Legacy</option><option value="modern">New</option></select></label><button class="btn primary" id="lmPdf">Download PDF</button><button class="btn" id="lmPublic" title="A public copy for the products page: only for publicly announced launches, without recovery, landing or customer-specific criteria">Public copy</button></div>
+    <div class="actions"><button class="btn" id="lmCsv">CSV</button><button class="btn" id="lmXlsx">Excel</button><button class="btn" id="lmDocx" title="The legacy layout as an editable Word document">Word</button><button class="btn" id="lmHtml">HTML</button><label class="pdffmt">PDF format <select id="lmPdfFmt"><option value="legacy">Legacy</option><option value="modern">New</option></select></label><button class="btn primary" id="lmPdf">Download PDF</button><label class="chk pdfcsv" title="The database CSV, one row per window, downloads with every PDF"><input type="checkbox" id="lmPdfCsv"> + database CSV</label><button class="btn" id="lmPublic" title="A public copy for the products page: only for publicly announced launches, without recovery, landing or customer-specific criteria">Public copy</button></div>
     <p class="mut sealrow" id="lmSealRow">Legacy header seal: <span id="lmSealState">Space Force seal</span> <span class="fileb lnk">use a different image<input type="file" id="lmSeal" accept="image/png,image/jpeg"></span> <button type="button" class="lnk" id="lmSealClear" hidden>back to the Space Force seal</button></p></div>
   <div class="lmprodgrid">
     <div class="lmed">
@@ -870,7 +972,7 @@ function fields(i, d, ov){
   return `<div class="edgrid" data-day="${i}">
     ${fld("pov", "PoV %", "pv")}<div class="trend wide">${D.short ? `<span class="mut">Window under 1 hour: one PoV, no trend.</span>` : `<label class="chk"><input type="checkbox" data-trend ${D.trend ? "checked" : ""}> Show a trend on the product</label>`}${D.trend ? `${fld("povA", "From %", "pv")}<span class="arr">→</span>${fld("povB", "To %", "pv")}<span class="mut">${d.multi ? `defaults: first hour ${d.povFirst ?? "–"}%, last hour ${d.povLast ?? "–"}%` : "single-time window: set both values"}</span>` : ""}</div>${concernPicker(i, d, ov)}
     ${pick("wx", "Weather", WX_OPTS)}${pick("vis", "Visibility", VIS_OPTS)}${fld("temp", "Temperature")}${fld("rh", "Humidity")}${fld("wind", `${windsName()} (${(L.liftoff && L.liftoff.h) || 200} ft, ${windUnitLSP() === "kt" ? "kts" : windUnitLSP() === "ft/s" ? "fps" : "mph"})`, "wide")}
-    <div class="wide clouds"><span>Clouds ${ov.clouds ? `<button type="button" class="rs" data-rs="clouds" title="Back to the forecast layers">↺</button>` : ""}</span>${(D.clouds || []).map((c, k) => `<div class="crow" data-i="${k}"><select data-c="type">${opt(CLOUD_TYPES.includes(c.type) || !c.type ? CLOUD_TYPES : [c.type, ...CLOUD_TYPES], c.type || "None")}</select><select data-c="cov">${opt(["", ...CLOUD_COVS], c.cov || "")}</select><input data-c="base" type="number" step="500" value="${c.base ?? ""}" placeholder="Base"><input data-c="tops" type="number" step="500" value="${c.tops ?? ""}" placeholder="Tops"><button type="button" class="x" data-delc="${k}" aria-label="Remove layer">×</button></div>`).join("")}${(D.clouds || []).filter(c => c.type && c.type !== "None").length < 3 ? '<button type="button" class="lnk" data-addc="1">+ cloud layer</button>' : '<small class="mut">three cloud layers at most</small>'}</div>
+    <div class="wide clouds"><span>Clouds ${ov.clouds ? `<button type="button" class="rs" data-rs="clouds" title="Back to the forecast layers">↺</button>` : ""}</span>${(D.cloudsEd || D.clouds || []).map((c, k) => `<div class="crow" data-i="${k}"><select data-c="type" aria-label="Cloud type">${opt(!c.type ? ["", ...CLOUD_TYPES.filter(t => t !== "None")] : CLOUD_TYPES.includes(c.type) ? CLOUD_TYPES : [c.type, ...CLOUD_TYPES], c.type || "")}</select><select data-c="cov">${opt(["", ...CLOUD_COVS], c.cov || "")}</select><input data-c="base" type="number" step="500" value="${c.base ?? ""}" placeholder="Base"><input data-c="tops" type="number" step="500" value="${c.tops ?? ""}" placeholder="Tops"><button type="button" class="x" data-delc="${k}" aria-label="Remove layer">×</button></div>`).join("")}${(D.cloudsEd || D.clouds || []).filter(c => c.type !== "None").length < 3 ? '<button type="button" class="lnk" data-addc="1">+ cloud layer</button>' : '<small class="mut">three cloud layers at most</small>'}</div>
     ${risksOn().map(r => `<label class="${ov.risk && ov.risk[r.id] ? "ov" : ""}">${hesc(r.name)} <select data-risk="${r.id}">${opt(RISK, D.risk[r.id] || "Low")}</select></label>`).join("")}
   </div>`;
 }
@@ -898,7 +1000,7 @@ function productHTMLLegacy(){
   const ncol = rk.length ? 3 : 2;
   return `<div class="lg"><div class="lg-note">Preview of the legacy PDF</div><table class="lg-t">
     <tr><td colspan="${ncol + 1}" class="lg-head"><img src="${hesc(sealURL())}" alt="" class="lg-seal" onerror="this.style.visibility='hidden'"><div class="lg-title"><h2>Launch Mission Execution Forecast</h2>
-      <p><b>Mission:</b><span>${hesc(missionLabel())}</span></p><p><b>Issued:</b><span>${hesc(legacyTimes(L.issued || Date.now()))}</span></p><p><b>Valid:</b><span>${W0.a ? hesc(legacyTimes(W0.a, W0.b)) : ""}</span></p></div>
+      <p><b>Mission:</b><span>${hesc(missionLabel())}</span></p><p><b>Issued:</b><span>${hesc(legacyTimes(L.issued || Date.now()))}</span></p><p><b>Valid:</b><span>${hdrWins().map(w => hesc(legacyTimes(w.a, w.b))).join("<br>")}</span></p></div>
       <img src="${hesc(LOGO_SRC)}" alt="" class="lg-logo" onerror="this.style.visibility='hidden'"></td></tr>
     <tr><td colspan="${ncol + 1}" class="lg-disc"><b>Forecast Discussion:</b> ${hesc(L.discussion || "")}</td></tr>
     ${(L.windows || []).map(sec).join("")}
@@ -1056,7 +1158,7 @@ function bindLM(){
       if (c === "None") sel = []; else if (sel.includes(c)) sel = sel.filter(x => x !== c); else if (sel.length >= 3){ toast("Three primary concerns at most: turn one off first"); return; } else sel = [...sel, c];
       ov.concerns = sel.length ? sel.join(", ") : "None"; saveL(); box.innerHTML = ""; refreshProduct();
     }
-    if (e.target.dataset.addc){ if ((dayData(i).clouds || []).filter(c => c.type && c.type !== "None").length >= 3) return; if (!ov.clouds) ov.clouds = (dayData(i).clouds || []).filter(c => c.type !== "None").map(c => ({ ...c })); ov.clouds.push({ type:"", cov:"", base:null, tops:null }); saveL(); box.innerHTML = ""; refreshProduct(); }
+    if (e.target.dataset.addc){ const cur = (dayData(i).cloudsEd || []).filter(c => c.type !== "None"); if (cur.length >= 3) return; ov.clouds = cur.map(c => ({ ...c })); ov.clouds.push({ type:"", cov:"", base:null, tops:null }); saveL(); box.innerHTML = ""; refreshProduct(); }
     if (e.target.dataset.delc != null){ if (!ov.clouds) ov.clouds = (dayData(i).clouds || []).map(c => ({ ...c })); ov.clouds.splice(+e.target.dataset.delc, 1); saveL(); box.innerHTML = ""; refreshProduct(); }
   });
   const stamp = () => { const p = lp(Date.now()); return `${p.y}${lpad(p.mo)}${lpad(p.d)}_${lpad(p.h)}${lpad(p.mi)}`; };
@@ -1082,7 +1184,17 @@ function bindLM(){
       await showReleaseDialog(meta, { kind:"html", html: pubHtml }, (prefs.initials || "").toUpperCase(), zipFn);
     } finally { L.risks = saved; }
   };
-  $("lmPdf").onclick = async () => { keepLMEFForVerify(); const logo = await loadLogo(); download((L.pdfFmt || "legacy") === "legacy" ? pdfLMEFLegacy(logo, await loadSeal()) : pdfLMEF(logo), base() + ".pdf"); };
+  const csvBlob = () => new Blob([csvLMEFdb()], { type:"text/csv;charset=utf-8" });
+  $("lmPdfCsv").checked = L.pdfCsv !== false;
+  $("lmPdfCsv").onchange = e => { L.pdfCsv = e.target.checked; saveL(); };
+  $("lmPdf").onclick = async () => {
+    keepLMEFForVerify(); const logo = await loadLogo(), name = base();
+    download((L.pdfFmt || "legacy") === "legacy" ? pdfLMEFLegacy(logo, await loadSeal()) : pdfLMEF(logo), name + ".pdf");
+    /* the database CSV with the PDF (a second download a moment later: browsers handle two at once better
+       spaced; the first time, the browser may ask to allow multiple downloads from this page) */
+    if (L.pdfCsv !== false) setTimeout(() => { download(csvBlob(), name + "_database.csv"); toast("Downloaded the PDF and the database CSV"); }, 600);
+  };
+  $("lmDocx").onclick = async () => { keepLMEFForVerify(); download(await docxLMEF(await loadLogo(), await loadSeal()), base() + ".docx"); };
   const showSealRow = () => { $("lmSealRow").hidden = (L.pdfFmt || "legacy") !== "legacy"; const has = !!localStorage.getItem("lmef:seal"); $("lmSealState").textContent = has ? "your image" : "Space Force seal"; $("lmSealClear").hidden = !has; renderPreview(); };
   $("lmSeal").onchange = async e => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
@@ -1095,7 +1207,7 @@ function bindLM(){
   showSealRow();
   $("lmHtml").onclick = async () => keepLMEFForVerify() || download(new Blob([htmlLMEF(await loadLogo())], { type:"text/html" }), base() + ".html");
   $("lmXlsx").onclick = async () => keepLMEFForVerify() || download(xlsxLMEF(await loadLogo()), base() + ".xlsx");
-  $("lmCsv").onclick = () => { keepLMEFForVerify(); download(new Blob([csvLMEFdb()], { type:"text/csv;charset=utf-8" }), base() + "_database.csv"); toast("Downloaded the database CSV, one row per window"); };
+  $("lmCsv").onclick = () => { keepLMEFForVerify(); download(csvBlob(), base() + "_database.csv"); toast("Downloaded the database CSV, one row per window"); };
   renderAssets();
   $("lmConcernList").innerHTML = [...Object.values(CONCERN_NAMES), "None"].map(c => `<option value="${c}">`).join("");
 }

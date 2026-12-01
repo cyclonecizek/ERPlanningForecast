@@ -506,6 +506,9 @@ Launch_or_Ground, Location, OpEndDate_Z, OpEndTime_Z, OpNumber`) is read as-is. 
 used and the local ones ignored; a window that closes after 0000Z ends the next day; ground ops run from
 the start time to `OpEndDate_Z`/`OpEndTime_Z` (an op already under way starts now, and long ones are
 capped at the 7-day forecast); a `Landing` other than N/A is noted when the LMEF opens.
+Launch rows need no `OpEndDate_Z`/`OpEndTime_Z`: the end comes from `Primary_Date_Z` and the back of
+`Primary_Window_Z` (after the dash), and the backup window from `Backup_Date_Z`/`Backup_Window_Z`. Times
+saved by Excel as `12:45Z` read the same as `1245Z`. A row whose window is TBD is skipped and named in the message.
 
 ## LMEF PDF format
 **PDF format** next to Download PDF chooses the **Legacy** layout (the one-page portrait 45 WS LMEF,
@@ -579,6 +582,13 @@ gets its own Brier score and reliability curve. *Forecast template* and *Observe
   Tstorms, Tstorms, Fog, Mist), visibility (7+ mi ... M1/4 mi), cloud types (None, Stratus, Stratocumulus,
   Cumulus, Cumulonimbus, Nimbostratus, Altostratus, Cirrostratus, Cirrus), risk levels (Low, Low-Mod,
   Moderate, Mod-High, High) and primary concerns (up to three). The automatic values use the same words.
+* **Header windows.** Both PDF layouts, the HTML, the preview and the Word file list every window still ahead
+  in the header (primary, then backups, one line each; a window that closed more than 30 minutes ago drops
+  off, so a reissue after a scrub shows the remaining days).
+* **Word** downloads the legacy layout as an editable `.docx` (seal and logo, every window, discussion, one
+  section per window, notes, next forecast), built in the browser like the Excel file.
+* **PDF + database CSV**: with **+ database CSV** ticked (the default, kept per mission), each PDF download is
+  followed by the database CSV. The first time, the browser may ask to allow multiple downloads from the page.
 * **CSV** downloads the 45 WS database format (`LMEF_Forecast_output.csv`): one row per window with
   `Mission_ID, Attempt_ID, mission_name, vehicle, issued_utc, forecaster, window_index, window_open_utc,
   window_close_utc, pov_pct_1-6, primary_concern_1-3, weather, visibility_mi, temperature_f,

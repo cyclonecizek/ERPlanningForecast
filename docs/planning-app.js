@@ -902,7 +902,10 @@ function parseAllOpsRow(r, col, rowNo, errors){
   const type = /launch/i.test(col(r, "launch_or_ground", "type")) ? "launch" : "ground";
   const name = (col(r, "mission_name", "op_name", "name") || "").trim();
   const win = (date, w) => {
-    /* "1223Z - 1322Z" (a window) or "1200" (a start time); a close earlier than the open is the next day */
+    /* "1223Z - 1322Z" (a window) or "1200" (a start time); a close earlier than the open is the next day.
+       Launches take their end from the back of the window, so OpEndDate_Z / OpEndTime_Z can be left empty.
+       Times saved by Excel as "12:23Z" are read the same way. */
+    w = String(w || "").replace(/(\d{1,2}):(\d{2})/g, (q, hh, mm) => hh.padStart(2, "0") + mm);
     const m = String(w || "").match(/(\d{3,4})\s*Z?\s*(?:-|–|to)\s*(\d{3,4})\s*Z?/i), one = String(w || "").match(/^\s*(\d{1,4})\s*Z?\s*$/i);
     if (!date || (!m && !one)) return null;
     const a = parseWhen(`${date} ${(m ? m[1] : one[1]).padStart(4, "0")}`, "Z"); if (a == null) return null;
@@ -911,7 +914,7 @@ function parseAllOpsRow(r, col, rowNo, errors){
     return { a, b };
   };
   const pri = win(col(r, "primary_date_z", "opstartdate_z"), col(r, "primary_window_z", "opstarttime_z"));
-  if (!name || !pri){ errors.push(`row ${rowNo}: needs a name, a Zulu date and a window or start time`); return null; }
+  if (!name || !pri){ errors.push(`row ${rowNo}${name ? ` (${name})` : ""}: needs a name, a Zulu date and a window or start time${/tbd|tba/i.test(col(r, "primary_window_z", "opstarttime_z")) ? " (window is TBD)" : ""}`); return null; }
   let b = pri.b;
   if (b == null) b = opEnd(col(r, "openddate_z"), col(r, "opendtime_z"), col(r, "primary_date_z", "opstartdate_z"), pri.a);
   if (b == null || b <= pri.a) b = pri.a + (type === "launch" ? 0 : 4*H);
