@@ -2077,6 +2077,52 @@ function pickKey(i, py){
 /* Two layers: the background (grid, guidance, sources, member band) is drawn only when the parameter,
    point or guidance changes; the foreground (official values, handles, selection) is redrawn while editing.
    While dragging, the y-axis stays fixed so the background stays valid. */
+/* ---------- deterministic models in probability views ----------
+   A single deterministic run can only say yes or no (0 or 100%), so in a probability view those sources come
+   off the percent lines: the graph keeps the true probabilities (blend, ensembles, time-lagged runs, MOS, NBM),
+   adds a dashed "deterministic models agree" line (the share of them with the event), and a strip under the
+   graph shows each deterministic model's yes/no by period, shaded by amount for precipitation. */
+function isDetSrc(src){ return !!src && src.members.length === 1 && !src.iv && !/^(mos|blend|ct)$/.test(src.def.fam || "") && src.def.id !== "nbm"; }
+const detShort = name => String(name || "").replace(/^ECMWF\s+/i, "").replace(/\s*\(.*\)$/, "").replace(/\s+(Global|deterministic).*$/i, "");
+function detStripData(s, sk, srcv){
+  const G = S.G[s.id], p = P[sk]; if (!G || !p) return null;
+  const ev = p.ev || (/^(tst|lt)/.test(p.ex || "") ? "tst" : /^pop|^pp/.test(p.ex || "") ? "pop" : "exceed");
+  const ids = Object.keys(srcv || {}).filter(id => isDetSrc(G.src.find(x => x.def.id === id)));
+  return { G, p, ev, ids };
+}
+function renderDetStrip(s, sk, srcv, rows, L, R, winOf){
+  let box = $("detStrip");
+  const d = sk ? detStripData(s, sk, srcv) : null;
+  if (!d){ if (box) box.hidden = true; return; }
+  if (!box){ box = document.createElement("div"); box.id = "detStrip"; box.className = "detstrip"; $("chart").after(box);
+    box.addEventListener("change", e => { if (e.target.id === "detAgree"){ prefs.detAgree = e.target.checked; savePrefs(); renderChart(); } });
+    box.addEventListener("mouseover", e => { const c = e.target.closest("[data-i]"); if (c){ S.hoverRow = +c.dataset.i; moveCursor(S.hoverRow); } });
+    box.addEventListener("mouseleave", () => { S.hoverRow = null; moveCursor(null); });
+  }
+  box.hidden = false;
+  const z = zulu(), n = rows.length, cols = `grid-template-columns:${L}px repeat(${n}, minmax(0, 1fr)) ${CH.w - R}px`;
+  const when = r => { const dl = dayLabel(r.a, z), hh = z ? new Date(r.a).getUTCHours() : r.lh, len = r.len || 1; return `${dl.wd.slice(0, 3)} ${dl.dt} ${pad2(hh)}${z ? "Z" : "L"}${len > 1 ? ` (${len} h)` : ""}`; };
+  const pop = d.ev === "pop", exc = d.ev === "exceed", what = pop ? "rain in the period" : exc ? `${hesc(d.p.title || d.p.l || "the constraint")} met` : "lightning in the model";
+  const head = `<div class="dshead"><b>Deterministic models</b><span class="mut">${what}: one run each, so yes or no${d.ids.length ? "" : " (none of the selected deterministic models gives a lightning signal here; the lines above are all true probabilities)"}</span>
+    ${d.ids.length > 1 ? `<label class="chk"><input type="checkbox" id="detAgree" ${prefs.detAgree !== false ? "checked" : ""}> Agreement line on the graph</label>` : ""}
+    <span class="dskey">${pop ? `<span><i class="dsc l1"></i>0.01–0.09 in</span><span><i class="dsc l2"></i>0.10–0.24 in</span><span><i class="dsc l3"></i>0.25 in +</span>` : exc ? `<span><i class="dsc l2"></i>Yes</span>` : `<span><i class="dsc lt"></i>Lightning</span>`}<span><i class="dsc"></i>${pop ? "Dry" : exc ? "No" : "None"}</span></span></div>`;
+  if (!d.ids.length){ box.innerHTML = d.ev === "tst" ? head : ""; box.hidden = d.ev !== "tst"; return; }
+  const body = d.ids.map(id => {
+    const src = d.G.src.find(x => x.def.id === id), name = src.def.name, arr = srcv[id] || [];
+    return `<div class="dsrow" style="${cols}"><span class="dsname" title="${hesc(name).replace(/"/g, "&quot;")}">${hesc(detShort(name))}</span>${rows.map((r, i) => {
+      const v = arr[i];
+      if (v == null) return `<i class="dsc na" data-i="${i}" title="${hesc(name).replace(/"/g, "&quot;")} · ${when(r)} · no value"></i>`;
+      const yes = v >= 50;
+      let cls = "", txt = yes ? (pop ? "rain" : exc ? "yes" : "lightning in the model") : (pop ? "dry" : exc ? "no" : "no lightning");
+      if (yes && pop){
+        const cell = probCell(r, (winOf && winOf[i]) || d.p.win || 1) || { A:r.a, B:r.b }, amt = memberRainTotal(src.members[0], cell.A, cell.B, d.G.TL);
+        cls = amt == null || amt < 0.10 ? "l1" : amt < 0.25 ? "l2" : "l3"; if (amt != null) txt = `${amt.toFixed(2)} in of rain`;
+      } else if (yes) cls = exc ? "l2" : "lt";
+      return `<i class="dsc ${cls}" data-i="${i}" title="${hesc(name).replace(/"/g, "&quot;")} · ${when(r)} · ${txt}"></i>`;
+    }).join("")}<span></span></div>`;
+  }).join("");
+  box.innerHTML = head + body;
+}
 function renderChartFg(){ renderChart(true); }
 function renderChart(fgOnly){
   if (!fgOnly) setTimeout(renderRecent, 0);
@@ -2090,9 +2136,14 @@ function renderChart(fgOnly){
     : "Click a point to select it, or drag across the graph to select several. Then drag a selected point, or use the arrow keys, to move them. Shift-click adds points. Hold Ctrl to see the guidance values.";
   updateSelInfo();
   const pview = isProbView(view);
+  /* probability views: deterministic runs go to the strip and the agreement line, not the percent lines */
+  const probAll = ks.every(k => P[k] && P[k].kind === "prob"), Gs = S.G[s.id];
+  const detIds = new Set(probAll && Gs ? ks.flatMap(k => Object.keys((k.startsWith("x") ? (OF.xsrc || {})[k] : ((S.agg[s.id] || {}).srcv || {})[k]) || {})).filter(id => isDetSrc(Gs.src.find(x => x.def.id === id))) : []);
+  const showAgree = probAll && detIds.size > 1 && prefs.detAgree !== false;
   if (!fgOnly) $("legend").innerHTML = pview
     ? `<span><i class="bar"></i>1 hr</span><span><i class="off"></i>3 hr</span><span><i class="off pk"></i>6 hr</span><span><i class="gd"></i>Guidance</span>`
     : `<span><i class="off"></i>${combo ? "Sustained" : "Official"}</span>${combo ? `<span><i class="off pk"></i>Peak</span>` : ""}<span><i class="gd"></i>Guidance blend</span><span><i class="src"></i>Sources</span><span><i class="bd"></i>Member 10th to 90th</span>`;
+  if (!fgOnly && showAgree) $("legend").insertAdjacentHTML("beforeend", `<span><i class="agr"></i>Deterministic models agree</span>`);
   if (combo && !fgOnly){ const dk = drawKey(ks) || "n"; $("drawSel").innerHTML = `<button type="button" data-d="n" aria-pressed="${dk === "n"}" title="Draw whichever line you start nearest">Nearest</button>` + ks.map((k, j) => `<button type="button" data-d="${k}" aria-pressed="${dk === k}">${VIEWS[view].names[j]}</button>`).join(""); }
   if (pview && prefs.cmode !== "draw") $("phint").textContent = (prefs.linkWin !== false ? "1, 3 and 6 hr are linked: change any of them and the others follow. " : "") + "Click a bar or step to select it, or drag across the graph to select the hourly or block values. Drag or use the arrow keys to move them. Hold Ctrl to see the guidance values.";
   const W = svg.clientWidth || 900, Hh = CH.h; CH.w = W;
@@ -2166,6 +2217,7 @@ function renderChart(fgOnly){
   if (full) ks.forEach((k, j) => {
     const srcv = srcOf(k);
     for (const id in srcv){
+      if (probAll && detIds.has(id)) continue;   /* deterministic runs: in the strip under the graph instead */
       const arr = rows.map((r, i) => srcv[id][i]);
       if (p.kind === "dir"){ arr.forEach((v, i) => { if (v != null) h += `<circle cx="${x(i)}" cy="${y(v)}" r="1.8" fill="${srcColor(id)}" opacity=".45"/>`; }); }
       else h += line(arr, "src", `stroke:${srcColor(id)}${j ? ";stroke-dasharray:3 2" : ""}`, xk(k));
@@ -2186,12 +2238,24 @@ function renderChart(fgOnly){
     if (combo){ const last = ptsOf(k).filter(q => q.v != null).pop(); if (last) f += `<text class="serlab ${j ? "pk" : ""}" x="${x(last.i) + 6}" y="${y(last.v) + 4}">${j ? "Pk" : "Sus"}</text>`; }
   });
   }
+  /* deterministic values per period across the view's keys (the 1 h value, else the 3 h or 6 h block that covers it) */
+  const detMerged = () => { const out = {}, winOf = [];
+    rows.forEach((r, i) => { const k = ks.find(k2 => o[k2][i] !== undefined) || ks[0]; winOf[i] = P[k].win || 1; const sv = srcOf(k); detIds.forEach(id => { (out[id] = out[id] || [])[i] = sv[id] ? sv[id][i] : null; }); });
+    return { sv: out, winOf }; };
+  const DM = probAll && detIds.size ? detMerged() : null;
+  /* the share of deterministic models with the event, per period (a "poor man's ensemble") */
+  if (full && showAgree && DM){
+    const ids = [...detIds];
+    const agree = rows.map((r, i) => { const v = ids.map(id => DM.sv[id][i]).filter(x => x != null); return v.length ? 100*v.filter(x => x >= 50).length/v.length : (ks.every(k => o[k][i] === undefined) ? undefined : null); });
+    h += line(agree, "agree", "", x);
+  }
   if (CH.drag && CH.drag.kind === "marq"){ const d = CH.drag; f += `<rect class="marq" x="${Math.min(d.x0, d.x1)}" y="${Math.min(d.y0, d.y1)}" width="${Math.abs(d.x1 - d.x0)}" height="${Math.abs(d.y1 - d.y0)}"/>`; }
   if (!allPts.some(q => q.v != null)) f += `<text class="axis" x="${(L + R)/2}" y="${(T + B)/2}" text-anchor="middle" style="font-size:14px">${S.loading ? "Loading guidance" : "No guidance for this parameter. Drag on the graph to draw a forecast."}</text>`;
   CH.cursorY = [T, B];
   if (full){
     svg.setAttribute("viewBox", `0 0 ${W} ${Hh}`); svg.style.height = Hh + "px";
     svg.innerHTML = `<g id="chBg">${h}</g><g id="chFg">${f}</g><line id="chCur" class="cursor" x1="0" x2="0" y1="${T}" y2="${B}" style="display:none"/>`;
+    renderDetStrip(s, probAll ? ks[0] : null, probAll ? (DM ? DM.sv : {}) : null, rows, L, R, DM ? DM.winOf : null);
   } else $("chFg").innerHTML = f;
   moveCursor(S.hoverRow);
 }

@@ -603,15 +603,30 @@ gets its own Brier score and reliability curve. *Forecast template* and *Observe
   (or instantaneous) has one PoV and no trend: the value goes in `pov_pct_1` only.
   Windows longer than six hours spread the trend over the six slots. Past windows leave the slots empty.
 
-**Solar Activity (SWPC binned translation).** The SWPC 3-day forecast's S1-or-greater chance (10 MeV at
-10 pfu) on the window's forecast day sets the Solar Activity level through the 45 WS translation tables
-(`SOLAR_TABLES` in `docs/lmef-config.js`): **50 MeV at 100 pfu** (default) or **50 MeV at 10 pfu**, chosen on
-the Solar Activity row. Rows are 10% steps (the step at or below the chance) and 99% (max alert); columns are
-days 1-3. An event already under way within 12 h of the window raises it (10 MeV at 10 pfu: Low-Mod; at
-100 pfu: Moderate). Beyond the 3-day forecast the level is Low.
+**Solar Activity (your own constraints).** The page has no built-in solar translation tables. Each forecaster
+defines their own on the Solar Activity row (**Edit constraints**): a name, a level for each 10% step of the
+SWPC 3-day S1-or-greater chance (10 MeV at 10 pfu; the step at or below the chance, plus 99% for a max alert)
+on days 1-3, and up to two "event under way" rules (current GOES >=10 MeV flux at or above a pfu value within
+12 h of the window raises the level). Choose a constraint per mission; with **None** the level is set by hand.
+Constraints are kept in this browser only (`localStorage` key `lmef:solarc`, like the other customer
+constraints) and never go into the repository or the public page. **Export** saves them as
+`LMEF_solar_constraints.json` and **Import** merges a file by name, to share between forecasters. Missions
+saved with the old built-in tables now show None until a constraint is chosen.
 
 **Mission name on the products** reads vehicle first ("Vulcan KA-01", "Falcon 9 Starlink 3-48") unless the
 mission name already starts with the vehicle; the database CSV keeps mission and vehicle in their own columns.
+
+## Deterministic models on probability graphs
+
+A single deterministic run can only say yes or no, so on precipitation, lightning and probability-type
+constraint graphs those models are no longer drawn as 0%/100% lines. The percent lines are true probabilities
+only (ensembles, time-lagged runs, MOS, NBM, SPC). Under the graph a strip shows each deterministic model per
+column: for precipitation the cell is shaded by the model's amount (0.01-0.09, 0.10-0.24, 0.25 in +), for
+lightning by whether the model has it, and for a constraint by whether it is met. Hover a cell for the value;
+the graph cursor follows. The dashed **Deterministic models agree** line (share of deterministic models saying
+yes) is drawn when two or more are on, and can be turned off with the checkbox on the strip. In this edition
+the deterministic models carry no lightning signal (lightning comes from MOS, NBM and SPC), so the lightning
+strip shows a note instead.
 
 ## Fire Weather Forecast (burn product)
 Haines is gone; the burn page adds **Inversion base** (the lowest level where temperature rises with height,

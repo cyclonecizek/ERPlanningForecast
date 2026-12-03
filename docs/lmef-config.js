@@ -29,17 +29,19 @@ const LMK = "lmef:v1";
 /* risk levels offered on the product; the automatic levels use Low, Moderate and High */
 const RISK = ["Low", "Low-Mod", "Moderate", "Mod-High", "High"];
 const RISK_AUTO = ["Low", "Moderate", "High"];
-/* SWPC binned forecast translation (45 WS): the 3-day forecast's 10 MeV S1+ chance, by forecast day,
-   gives the 50 MeV Solar Activity category. Rows: 10, 20, ... 90 and 99% (max alert); columns: day 1, 2, 3. */
-const SOLAR_TABLES = {
-  "50mev100": { name:"50 MeV at 100 pfu", rows:{
-    10:["Low","Low","Low"], 20:["Low","Low","Low"], 30:["Low","Low","Low"], 40:["Low","Low","Low"], 50:["Low","Low","Low"],
-    60:["Low-Mod","Low","Low"], 70:["Low-Mod","Low","Low"], 80:["Low-Mod","Low-Mod","Low"], 90:["Low-Mod","Low-Mod","Low"], 99:["Low-Mod","Low-Mod","Low-Mod"] } },
-  "50mev10": { name:"50 MeV at 10 pfu", rows:{
-    10:["Low","Low","Low"], 20:["Low","Low","Low"], 30:["Low","Low","Low"], 40:["Low","Low","Low"], 50:["Low-Mod","Low","Low"],
-    60:["Low-Mod","Low-Mod","Low-Mod"], 70:["Low-Mod","Low-Mod","Low-Mod"], 80:["Low-Mod","Low-Mod","Low-Mod"], 90:["Low-Mod","Low-Mod","Low-Mod"], 99:["Moderate","Low-Mod","Low-Mod"] } },
-};
-const SOLAR_DEFAULT = "50mev100";
+/* solar activity constraints are defined by the forecaster (none are built in) and kept on this computer
+   only, like the vehicle limits. Each one: a name; for each S1-or-greater chance row (10% steps, 99% = max
+   alert) the risk level on forecast day 1, 2 and 3; and up to two "event under way" thresholds (current
+   GOES >=10 MeV flux in pfu that raises the level to at least the one given, within 12 h of the window). */
+const SOLAR_KEY = "lmef:solarc";
+const SOLAR_ROWS = [10, 20, 30, 40, 50, 60, 70, 80, 90, 99];
+function solarList(){ try { const v = JSON.parse(localStorage.getItem(SOLAR_KEY) || "[]"); return Array.isArray(v) ? v.filter(t => t && t.id && t.rows) : []; } catch (e) { return []; } }
+function solarSave(list){ try { localStorage.setItem(SOLAR_KEY, JSON.stringify(list)); } catch (e) { /* storage unavailable */ } }
+const solarGet = id => id ? solarList().find(t => t.id === id) || null : null;
+function solarBlank(name){
+  const rows = {}; SOLAR_ROWS.forEach(r => rows[r] = ["Low", "Low", "Low"]);
+  return { id: "s" + Date.now().toString(36), name: name || "New constraint", rows, bump: [{ pfu:null, lvl:"Low-Mod" }, { pfu:null, lvl:"Moderate" }] };
+}
 /* the row for a chance: 99% and above is the max-alert row; otherwise the 10% step at or below it (under 10% uses the 10% row) */
 function solarCat(tbl, day, p){
   if (p == null) return "Low";

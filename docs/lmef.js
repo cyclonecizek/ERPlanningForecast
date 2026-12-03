@@ -218,15 +218,18 @@ function derive(i){
   if (SX.proton){
     const dayP = (SX.proton.days || []).filter(x => A < x.d + 86400e3 && B > x.d).map(x => x.p);
     const p = dayP.length ? Math.max(...dayP) : null, now = SX.proton.now, soon = A - Date.now() < 12*H;
-    /* the SWPC binned translation: the 3-day forecast's S1+ chance (10 MeV at 10 pfu) on the window's
-       forecast day gives the 50 MeV category; an event already under way near the window raises it */
+    /* the SWPC 3-day forecast's S1-or-greater chance on the window's forecast day, translated to a level by the
+       forecaster's chosen constraint; an event already under way near the window can raise it */
     const days = SX.proton.days || [], k = days.findIndex(x => A < x.d + 86400e3 && B > x.d);
     const pk = k >= 0 ? Math.max(...days.filter(x => A < x.d + 86400e3 && B > x.d).map(x => x.p)) : null;
-    const tbl = SOLAR_TABLES[L.solarTbl] || SOLAR_TABLES[SOLAR_DEFAULT];
-    let lvl = k >= 0 ? solarCat(tbl, Math.min(k, 2), pk) : "Low";
-    if (soon && now != null && now >= 10){ const bump = now >= 100 ? "Moderate" : "Low-Mod"; if (RISK.indexOf(bump) > RISK.indexOf(lvl)) lvl = bump; }
-    risk.proton = lvl;
-    why.proton = [now != null ? `${now < 1 ? now.toFixed(2) : Math.round(now)} pfu now` : "", k >= 0 ? `S1+ ${pk}% on day ${Math.min(k, 2) + 1} → ${lvl} (${tbl.name})` : "beyond the 3-day forecast"].filter(Boolean).join(", ");
+    /* the forecaster's own solar constraint (none built in); without one the level is set by hand */
+    const tbl = solarGet(L.solarTbl), flux = now != null ? `${now < 1 ? now.toFixed(2) : Math.round(now)} pfu now` : "";
+    if (tbl){
+      let lvl = k >= 0 ? solarCat(tbl, Math.min(k, 2), pk) : "Low";
+      for (const b of tbl.bump || []){ if (b && b.pfu != null && isFinite(+b.pfu) && soon && now != null && now >= +b.pfu && RISK.indexOf(b.lvl) > RISK.indexOf(lvl)) lvl = b.lvl; }
+      risk.proton = lvl;
+      why.proton = [flux, k >= 0 ? `S1+ ${pk}% on day ${Math.min(k, 2) + 1} → ${lvl} (${tbl.name})` : "beyond the 3-day forecast"].filter(Boolean).join(", ");
+    } else why.proton = [flux, k >= 0 ? `S1+ ${pk}% on day ${Math.min(k, 2) + 1}` : "", "no solar constraint chosen: set the level by hand"].filter(Boolean).join(", ");
   }
   const rec = recoveryEval(A, B);
   if (rec.length){ risk.recovery = RISK_AUTO[Math.max(...rec.map(r => r.lv))]; why.recovery = rec.map(r => `${r.name}: gusts ${r.gmax == null ? "–" : Math.round(r.gmax) + " kt"}, seas ${r.wmax == null ? "–" : r.wmax.toFixed(1) + " ft"}`).join("; "); }
@@ -854,6 +857,7 @@ const SETUP_HTML = `
       <label class="chk" title="Only publicly announced launches are kept in the official archive on GitHub, and without the customer's limits"><input type="checkbox" id="lmPubLaunch"> Publicly announced launch (keep exports in the official archive)</label>
       <h3>Additional risk criteria <small>tick to show on the product</small></h3>
       <div id="lmRisks" class="risks"></div>
+      <div id="lmSolar" class="soled" hidden></div>
     </div>
     <div>
       <h3>Recovery weather <small>sites and limits for Booster Recovery Weather</small></h3>
@@ -914,6 +918,63 @@ function renderMissions(){
   $("lmMission").innerHTML = `<option value="">Custom mission (type the details)</option>` + SX.launches.map(x => `<option value="${hesc(x.id)}" ${x.id === L.missionId ? "selected" : ""}>${hesc(lDate(x.net))} ${lHM(x.net)}L · ${hesc(x.vehicle)} · ${hesc(x.name)}${x.pad ? "" : " (pad not listed)"}</option>`).join("");
 }
 const opt = (list, v) => list.map(x => `<option ${x === v ? "selected" : ""}>${x}</option>`).join("");
+/* ---------- solar activity constraints editor (the forecaster's own tables, on this computer) ---------- */
+const SOLED = { open:false, sel:null };
+function renderSolarEd(){
+  const el = $("lmSolar"); if (!el) return;
+  el.hidden = !SOLED.open; if (!SOLED.open) return;
+  const list = solarList(); if (SOLED.sel && !list.some(t => t.id === SOLED.sel)) SOLED.sel = (list[0] || {}).id || null;
+  const t = list.find(x => x.id === SOLED.sel), ro = lv => RISK.map(r => `<option ${r === lv ? "selected" : ""}>${r}</option>`).join("");
+  el.innerHTML = `<div class="sohead"><b>Solar activity constraints</b><small>Kept on this computer only. Export to share with other forecasters; Import to load theirs.</small></div>
+    <div class="sobar">${list.length ? `<select data-sosel aria-label="Constraint to edit">${list.map(x => `<option value="${hesc(x.id)}" ${x.id === SOLED.sel ? "selected" : ""}>${hesc(x.name)}</option>`).join("")}</select>` : ""}
+      <button type="button" class="btn" data-sonew>New</button>${t ? `<button type="button" class="btn" data-sodup>Duplicate</button><button type="button" class="btn" data-sodel>Delete</button>` : ""}
+      ${list.length ? `<button type="button" class="btn" data-soexp>Export</button>` : ""}<button type="button" class="btn" data-soimp>Import</button><input type="file" accept=".json,application/json" data-sofile hidden></div>
+    ${!t ? `<p class="mut">No constraints yet. <b>New</b> makes one with every level Low: fill in the levels from the customer's constraint, then choose it on the Solar Activity row.</p>` : `
+    <label class="soname">Name <input data-soname value="${hesc(t.name)}" placeholder="Constraint name, e.g. the customer or mission"></label>
+    <table class="sotab"><caption>Level from the SWPC 3-day S1-or-greater chance on the window's forecast day (the 10% step at or below the chance; under 10% uses the 10% row)</caption>
+      <thead><tr><th scope="col">S1+ chance</th><th scope="col">Day 1</th><th scope="col">Day 2</th><th scope="col">Day 3</th></tr></thead>
+      <tbody>${SOLAR_ROWS.map(r => `<tr><th scope="row">${r === 99 ? "99% (max alert)" : r + "%"}</th>${[0, 1, 2].map(d => `<td><select data-socell="${r},${d}" aria-label="${r}% day ${d + 1}">${ro((t.rows[r] || [])[d] || "Low")}</select></td>`).join("")}</tr>`).join("")}</tbody></table>
+    <div class="sobump"><b>Event under way</b> <small>(current GOES ≥10 MeV flux, used within 12 h of the window; leave pfu empty to skip)</small>
+      ${[0, 1].map(k => { const b = (t.bump || [])[k] || { pfu:null, lvl:"Low-Mod" }; return `<div>At or above <input type="number" min="0" step="any" data-sopfu="${k}" value="${b.pfu ?? ""}" aria-label="Flux threshold ${k + 1} in pfu"> pfu, at least <select data-solvl="${k}" aria-label="Level for threshold ${k + 1}">${ro(b.lvl)}</select></div>`; }).join("")}</div>`}`;
+}
+function bindSolarEd(){
+  const el = $("lmSolar"); if (!el) return;
+  const upd = f => { const list = solarList(), t = list.find(x => x.id === SOLED.sel); if (!t) return; f(t); solarSave(list); if (L.solarTbl === t.id) refreshProduct(); };
+  el.addEventListener("change", e => {
+    const d = e.target.dataset;
+    if (d.sosel !== undefined){ SOLED.sel = e.target.value; renderSolarEd(); return; }
+    if (d.socell){ const [r, k] = d.socell.split(",").map(Number); upd(t => { t.rows[r] = t.rows[r] || ["Low", "Low", "Low"]; t.rows[r][k] = e.target.value; }); return; }
+    if (d.sopfu !== undefined){ const v = e.target.value.trim(); upd(t => { t.bump = t.bump || []; t.bump[+d.sopfu] = { ...(t.bump[+d.sopfu] || { lvl:"Low-Mod" }), pfu: v === "" ? null : +v }; }); return; }
+    if (d.solvl !== undefined){ upd(t => { t.bump = t.bump || []; t.bump[+d.solvl] = { ...(t.bump[+d.solvl] || { pfu:null }), lvl: e.target.value }; }); return; }
+    if (e.target.hasAttribute("data-sofile")){
+      const f = e.target.files && e.target.files[0]; if (!f) return;
+      f.text().then(txt => {
+        let got; try { got = JSON.parse(txt); } catch (err) { toast("That file isn't a constraints export (JSON)"); return; }
+        const arr = (Array.isArray(got) ? got : [got]).filter(x => x && typeof x.name === "string" && x.rows && typeof x.rows === "object");
+        if (!arr.length){ toast("No constraints found in that file"); return; }
+        const list = solarList();
+        arr.forEach(x => { const rows = {}; SOLAR_ROWS.forEach(r => rows[r] = [0, 1, 2].map(k => RISK.includes((x.rows[r] || [])[k]) ? x.rows[r][k] : "Low"));
+          const bump = [0, 1].map(k => { const b = (x.bump || [])[k] || {}; return { pfu: b.pfu == null || !isFinite(+b.pfu) ? null : +b.pfu, lvl: RISK.includes(b.lvl) ? b.lvl : "Low-Mod" }; });
+          const same = list.find(y => y.name === x.name); const id = same ? same.id : "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+          const rec = { id, name: x.name.slice(0, 80), rows, bump }; if (same) Object.assign(same, rec); else list.push(rec); });
+        solarSave(list); SOLED.sel = list[list.length - 1].id; renderSetup(); renderSolarEd(); refreshProduct();
+        toast(`Loaded ${arr.length} constraint${arr.length === 1 ? "" : "s"}`);
+      });
+      e.target.value = "";
+    }
+  });
+  el.addEventListener("input", e => { if (e.target.hasAttribute("data-soname")){ const v = e.target.value; upd(t => { t.name = v; }); renderSetup(); } });
+  el.addEventListener("click", e => {
+    const d = e.target.dataset; if (e.target.tagName === "BUTTON") e.target.blur();
+    if (d.sonew !== undefined){ const list = solarList(), t = solarBlank(); list.push(t); solarSave(list); SOLED.sel = t.id; renderSetup(); renderSolarEd(); const n = el.querySelector("[data-soname]"); if (n){ n.focus(); n.select(); } }
+    if (d.sodup !== undefined){ const list = solarList(), t = list.find(x => x.id === SOLED.sel); if (!t) return; const c = JSON.parse(JSON.stringify(t)); c.id = "s" + Date.now().toString(36); c.name = t.name + " (copy)"; list.push(c); solarSave(list); SOLED.sel = c.id; renderSetup(); renderSolarEd(); }
+    if (d.sodel !== undefined){ const list = solarList(), t = list.find(x => x.id === SOLED.sel); if (!t || !confirmDelete(t.name)) return; solarSave(list.filter(x => x.id !== t.id)); if (L.solarTbl === t.id){ L.solarTbl = null; saveL(); } SOLED.sel = null; renderSetup(); renderSolarEd(); refreshProduct(); }
+    if (d.soexp !== undefined){ download(new Blob([JSON.stringify(solarList().map(({ name, rows, bump }) => ({ name, rows, bump })), null, 1)], { type:"application/json" }), "LMEF_solar_constraints.json"); }
+    if (d.soimp !== undefined) el.querySelector("[data-sofile]").click();
+  });
+}
+/* deleting a constraint asks first (in the page, not a browser dialog) */
+function confirmDelete(name){ const b = $("lmSolar").querySelector("[data-sodel]"); if (b && b.dataset.armed === "1") return true; if (b){ b.dataset.armed = "1"; b.textContent = `Delete "${name}"?`; setTimeout(() => { if (b.isConnected){ b.dataset.armed = ""; b.textContent = "Delete"; } }, 4000); } return false; }
 function renderSetup(){
   const ae = document.activeElement, set = (id, v) => { if ($(id) !== ae) $(id).value = v ?? ""; };
   if (!L.provider || !PROVIDERS[L.provider]){ const gp = guessProfile("", L.mission, L.vehicle); L.provider = gp.provider; L.profile = L.profile || gp.profile; }
@@ -925,7 +986,7 @@ function renderSetup(){
   if (!$("lmLift").contains(ae)) $("lmLift").innerHTML = `<label>Height <span class="u"><input data-l="h" type="number" min="10" max="600" value="${L.liftoff.h}"> ft</span></label><label>Wind <select data-l="kind">${[["peak","Peak"],["sust","Sustained"]].map(([v, l]) => `<option value="${v}" ${L.liftoff.kind === v ? "selected" : ""}>${l}</option>`).join("")}</select></label><label>Limit <span class="u"><select data-l="op"><option value=">" ${L.liftoff.op === ">" ? "selected" : ""}>&gt;</option><option value=">=" ${L.liftoff.op === ">=" ? "selected" : ""}>≥</option></select><input data-l="v" type="number" min="0" value="${L.liftoff.v}"></span></label><label>Units <select data-l="unit">${Object.keys(LIFT_UNITS).map(u => `<option ${u === L.liftoff.unit ? "selected" : ""}>${u}</option>`).join("")}</select></label>`;
   $("lmFtp").checked = !!L.ftp; if ($("lmPubLaunch")) $("lmPubLaunch").checked = !!L.publicLaunch; if ($("lmWindRange") !== ae) $("lmWindRange").value = L.windRange || "avg";
   if (!$("lmWins").contains(ae)) $("lmWins").innerHTML = (L.windows || []).map((w, i) => `<div class="wrow" data-w="${i}"><span>${winLabel(i)}</span><input type="datetime-local" data-wa="a" value="${toInput(w.a)}"><input type="datetime-local" data-wa="b" value="${toInput(w.b)}">${i ? `<button type="button" class="x" data-delw="${i}" aria-label="Remove ${winLabel(i)}">×</button>` : "<i></i>"}</div>`).join("") + `<button type="button" class="lnk" id="lmAddWin">+ add delay day</button>`;
-  if (!$("lmRisks").contains(ae)) $("lmRisks").innerHTML = L.risks.map((r, i) => { const b = BUILTIN_RISKS.find(x => x.id === r.id); return `<div class="rrow" data-r="${i}"><input type="checkbox" data-ron ${r.on ? "checked" : ""} aria-label="Show ${hesc(r.name)}">${b ? `<span>${hesc(r.name)}<small>auto from ${b.auto}${r.id === "proton" ? `, SWPC binned translation <select data-solar aria-label="Translation table">${Object.entries(SOLAR_TABLES).map(([k, t]) => `<option value="${k}" ${(L.solarTbl || SOLAR_DEFAULT) === k ? "selected" : ""}>${hesc(t.name)}</option>`).join("")}</select>` : ""}</small></span><i></i>` : `<input data-rname value="${hesc(r.name)}" placeholder="Criterion name"><button type="button" class="x" data-delr="${i}" aria-label="Remove">×</button>`}</div>`; }).join("") + `<button type="button" class="lnk" id="lmAddRisk">+ custom criterion</button>`;
+  if (!$("lmRisks").contains(ae)) $("lmRisks").innerHTML = L.risks.map((r, i) => { const b = BUILTIN_RISKS.find(x => x.id === r.id); return `<div class="rrow" data-r="${i}"><input type="checkbox" data-ron ${r.on ? "checked" : ""} aria-label="Show ${hesc(r.name)}">${b ? `<span>${hesc(r.name)}<small>auto from ${b.auto}${r.id === "proton" ? `, using <select data-solar aria-label="Solar constraint"><option value="">None (set by hand)</option>${solarList().map(t => `<option value="${hesc(t.id)}" ${L.solarTbl === t.id ? "selected" : ""}>${hesc(t.name)}</option>`).join("")}</select> <button type="button" class="lnk" data-solared>${SOLED.open ? "Close" : "Edit"} constraints</button>` : ""}</small></span><i></i>` : `<input data-rname value="${hesc(r.name)}" placeholder="Criterion name"><button type="button" class="x" data-delr="${i}" aria-label="Remove">×</button>`}</div>`; }).join("") + `<button type="button" class="lnk" id="lmAddRisk">+ custom criterion</button>`;
   if (!$("lmRec").contains(ae)) $("lmRec").innerHTML = ((L.recovery || []).length ? `<div class="recrow hd"><span>Site</span><span>Latitude</span><span>Longitude</span><span>Max wind</span><span>Max seas</span><i></i></div>` : `<p class="mut">Add the booster or fairing recovery site to evaluate its winds and seas against your limits.</p>`) + (L.recovery || []).map((r, i) => `<div class="recrow" data-k="${i}"><input data-rc="name" value="${hesc(r.name || "")}" placeholder="Site (e.g. ASDS)"><input data-rc="lat" inputmode="decimal" value="${r.lat ?? ""}" placeholder="Lat"><input data-rc="lon" inputmode="decimal" value="${r.lon ?? ""}" placeholder="Lon"><span class="u"><input data-rc="windKt" type="number" value="${r.windKt ?? ""}" placeholder="Wind"> kt</span><span class="u"><input data-rc="waveFt" type="number" step="0.5" value="${r.waveFt ?? ""}" placeholder="Seas"> ft</span><button type="button" class="x" data-delrec="${i}" aria-label="Remove site">×</button></div>`).join("") + `<button type="button" class="lnk" id="lmAddRec">+ recovery site</button>`;
 }
 function renderProductEditor(){
@@ -1116,10 +1177,12 @@ function bindLM(){
     if (e.target.id === "lmAddWin"){ const last = L.windows[L.windows.length - 1]; L.windows.push({ a:last.a + 24*H, b:last.b + 24*H }); reconfigure(false); }
     if (e.target.dataset.delw){ const i = +e.target.dataset.delw; L.windows.splice(i, 1); L.days.splice(i, 1); reconfigure(false); }
   });
-  $("lmRisks").addEventListener("change", e => { if (e.target.hasAttribute("data-solar")){ L.solarTbl = e.target.value; saveL(); refreshProduct(); return; } const row = e.target.closest("[data-r]"); if (!row) return; const r = L.risks[+row.dataset.r]; if (e.target.hasAttribute("data-ron")) r.on = e.target.checked; if (e.target.hasAttribute("data-rname")) r.name = e.target.value; saveL(); refreshProduct(); });
+  $("lmRisks").addEventListener("change", e => { if (e.target.hasAttribute("data-solar")){ L.solarTbl = e.target.value || null; SOLED.sel = L.solarTbl || SOLED.sel; saveL(); refreshProduct(); renderSolarEd(); return; } const row = e.target.closest("[data-r]"); if (!row) return; const r = L.risks[+row.dataset.r]; if (e.target.hasAttribute("data-ron")) r.on = e.target.checked; if (e.target.hasAttribute("data-rname")) r.name = e.target.value; saveL(); refreshProduct(); });
+  bindSolarEd();
   $("lmRisks").addEventListener("input", e => { if (!e.target.hasAttribute("data-rname")) return; L.risks[+e.target.closest("[data-r]").dataset.r].name = e.target.value; saveL(); renderPreview(); });
   $("lmRisks").addEventListener("click", e => {
     if (e.target.tagName === "BUTTON") e.target.blur();
+    if (e.target.hasAttribute("data-solared")){ SOLED.open = !SOLED.open; if (!SOLED.sel) SOLED.sel = L.solarTbl || (solarList()[0] || {}).id || null; renderSetup(); renderSolarEd(); return; }
     if (e.target.id === "lmAddRisk"){ L.risks.push({ id:"c" + Date.now().toString(36), name:"", on:true }); saveL(); renderSetup(); renderProductEditor(); const ins = $("lmRisks").querySelectorAll("[data-rname]"); if (ins.length) ins[ins.length - 1].focus(); }
     if (e.target.dataset.delr){ L.risks.splice(+e.target.dataset.delr, 1); saveL(); refreshProduct(); }
   });

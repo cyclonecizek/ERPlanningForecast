@@ -349,6 +349,24 @@ dialog::backdrop{ background:rgba(13,21,29,.45); }
 .convbar{ display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; margin:0 0 10px; padding:8px 14px; border:1px solid var(--rule); border-radius:10px; background:var(--panel); font-size:13px; }
 .convbar label{ display:inline-flex; align-items:center; gap:6px; } .convbar input[type=number]{ width:58px; } .convbar select, .convbar input[type=number]{ font:inherit; padding:3px 6px; border:1px solid var(--rule); border-radius:6px; background:var(--panel); color:var(--ink); }
 .convbar .cvnote{ flex:1 1 320px; font-size:12px; }
+
+/* deterministic models strip and agreement line (probability views) */
+.agree{ fill:none; stroke:var(--hires); stroke-width:2.4; stroke-dasharray:2 5; stroke-linecap:round; }
+.legend i.agr{ border-color:var(--hires); border-top-style:dotted; border-top-width:3px; }
+.detstrip{ margin-top:6px; display:flex; flex-direction:column; gap:1px; font-size:12.5px; }
+.detstrip .dshead{ display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; padding:6px 0 4px; border-top:1px solid var(--rule-2); }
+.detstrip .dshead .mut{ color:var(--ink-2); }
+.detstrip .dskey{ display:flex; flex-wrap:wrap; gap:4px 12px; margin-left:auto; color:var(--ink-2); }
+.detstrip .dskey span{ display:flex; align-items:center; gap:5px; } .detstrip .dskey .dsc{ width:18px; height:11px; }
+.detstrip .dsrow{ display:grid; align-items:center; }
+.detstrip .dsname{ font-weight:600; font-size:11.5px; color:var(--ink); text-align:right; padding-right:6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.detstrip .dsc{ display:block; height:13px; margin:1px 0.5px; border-radius:2px; background:var(--panel-2); border:1px solid var(--rule-2); box-sizing:border-box; }
+.detstrip .dsc.na{ background:none; border-color:transparent; }
+.detstrip .dsc.l1{ background:rgba(var(--p),.26); border-color:transparent; }
+.detstrip .dsc.l2{ background:rgba(var(--p),.56); border-color:transparent; }
+.detstrip .dsc.l3{ background:rgba(var(--p),.92); border-color:transparent; }
+.detstrip .dsc.lt{ background:var(--mos); border-color:transparent; opacity:.85; }
+.detstrip .dsc:hover{ outline:2px solid var(--ink); outline-offset:0; }
 </style>
 <script>
 /* color theme shared by all pages: auto (follow the system), light or dark */
@@ -559,6 +577,6 @@ document.addEventListener("DOMContentLoaded", function(){
 <div class="toast" id="toast"></div>
 <script src="guidance.js?v=baf30cc0a6"></script>
 <script src="convgust.js?v=3e8fa19e16"></script>
-<script src="planning-app.js?v=ad9770244e"></script>
+<script src="planning-app.js?v=6ec04e17bb"></script>
 </body>
 </html>

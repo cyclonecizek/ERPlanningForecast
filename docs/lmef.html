@@ -403,6 +403,16 @@ document.addEventListener("DOMContentLoaded", function(){
 .wrow input,.recrow input,.rrow input[data-rname]{ border:1px solid var(--rule); border-radius:7px; padding:5px 7px; background:var(--panel); color:var(--ink); font:13px var(--font); min-width:0; }
 .rrow{ display:grid; grid-template-columns:auto 1fr 22px; gap:8px; align-items:center; font-size:13.5px; }
 .rrow small{ display:block; color:var(--ink-3); font-size:11.5px; }
+.rrow small select{ font:inherit; font-size:12px; padding:1px 4px; border:1px solid var(--rule); border-radius:6px; background:var(--panel); color:var(--ink); max-width:180px; }
+.soled{ border:1px solid var(--rule); border-radius:10px; padding:10px 12px; margin-top:8px; display:flex; flex-direction:column; gap:8px; font-size:13px; background:var(--panel-2); }
+.soled .sohead small, .soled .sobump small{ display:block; color:var(--ink-2); font-size:11.5px; }
+.soled .sobar{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.soled select, .soled input{ font:inherit; font-size:13px; padding:4px 6px; border:1px solid var(--rule); border-radius:6px; background:var(--panel); color:var(--ink); }
+.soled .soname{ display:flex; gap:8px; align-items:center; } .soled .soname input{ flex:1; min-width:0; }
+.soled .sotab{ border-collapse:collapse; width:100%; } .soled .sotab caption{ text-align:left; color:var(--ink-2); font-size:11.5px; padding-bottom:4px; caption-side:top; }
+.soled .sotab th, .soled .sotab td{ padding:2px 4px; text-align:left; font-weight:500; } .soled .sotab thead th{ color:var(--ink-2); font-size:12px; }
+.soled .sotab select{ width:100%; padding:3px 1px; font-size:12px; } .soled .sotab th[scope=row]{ white-space:nowrap; font-size:12px; width:1%; }
+.soled .sobump div{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:4px; } .soled .sobump input{ width:80px; }
 .recrow{ display:grid; grid-template-columns:1.2fr .9fr .9fr .9fr .9fr 22px; gap:5px; align-items:center; }
 .x{ border:0; background:none; color:var(--ink-3); font-size:18px; cursor:pointer; }
 .segs{ margin-top:8px; border-top:1px dashed var(--rule); padding-top:8px; }
@@ -608,8 +618,8 @@ document.addEventListener("DOMContentLoaded", function(){
 
 <script>window.PAGE = "lmef";</script>
 <script src="guidance.js?v=baf30cc0a6"></script>
-<script src="lmef-config.js?v=0e1bd773df"></script>
-<script src="planning-app.js?v=ad9770244e"></script>
-<script src="lmef.js?v=4431af32b3"></script>
+<script src="lmef-config.js?v=ab6cf7a644"></script>
+<script src="planning-app.js?v=6ec04e17bb"></script>
+<script src="lmef.js?v=5f4572dd86"></script>
 </body>
 </html>
