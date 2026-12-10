@@ -1,10 +1,10 @@
 {
- "kbdi": 99,
- "change": 15,
- "date": "2026-12-08",
+ "kbdi": 112,
+ "change": 13,
+ "date": "2026-12-09",
  "county": "Brevard",
  "source": "https://weather.fdacs.gov/KBDI/report/kbdi_current.html",
- "saved": "2026-12-08T23:38:51+00:00",
- "min": 84,
- "max": 126
+ "saved": "2026-12-10T03:23:34+00:00",
+ "min": 97,
+ "max": 137
 }
