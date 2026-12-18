@@ -172,11 +172,26 @@ function finishRows(rows){
   rows.forEach((r, i) => { r.i = i; r.key = r.a + "_" + r.len; r.blk = r.len === 1 ? 1 : r.len <= 3 ? 3 : 6; const mid = lp(r.a + (r.b - r.a)/2).h; r.daytime = r.len === 1 ? null : (mid >= 9 && mid <= 18); r.lh = lp(r.a).h; });
   return rows;
 }
-/* exposure forecasts: hourly for the first hourlyH hours (Infinity = all), then 3-hour blocks to the end */
+/* exposure forecasts: hourly for the first hourlyH hours (Infinity = all), then 3-hour blocks to the end.
+   hourlyH can also be a list of steps [[len, hours], ...] (len 1, 3 or 6; hours null = to the end), e.g.
+   [[1,24],[3,48],[6,null]]: hourly for 24 h, 3-hourly for the next 48 h, then 6-hourly. Blocks start on
+   local hours that divide by their length, so a step carries on at its own length until the next one can. */
 function buildRowsRange(startMs, endMs, hourlyH){
-  const rows = []; let t = Math.floor(startMs/H)*H; const hEnd = t + (isFinite(hourlyH) ? hourlyH : 1e6)*H;
-  while (t < endMs && (t < hEnd || lp(t).h % 3 !== 0)){ rows.push({ a:t, b:t + H, len:1 }); t += H; }
-  while (t < endMs){ const b = Math.min(nextAligned(t, 3), endMs); rows.push({ a:t, b, len:Math.max(1, Math.round((b - t)/H)) }); t = b; }
+  const steps = Array.isArray(hourlyH) && hourlyH.length ? hourlyH : [[1, isFinite(hourlyH) ? hourlyH : null], [3, null]];
+  const rows = [], t0 = Math.floor(startMs/H)*H; let t = t0, segEnd = t0;
+  const push = (b, len) => { b = Math.min(b, endMs); rows.push({ a:t, b, len:Math.max(1, Math.round((b - t)/H)) }); t = b; };
+  const step = L => L === 1 ? push(t + H) : push(nextAligned(t, L));
+  steps.forEach(([len, hrs], k) => {
+    const L = [1, 3, 6].includes(+len) ? +len : 3, last = k === steps.length - 1;
+    segEnd = last || hrs == null || !isFinite(hrs) ? endMs : Math.min(endMs, segEnd + Math.max(0, +hrs)*H);
+    /* the next step's blocks start on a boundary: keep this step's length until then */
+    const nextL = last ? 1 : ([1, 3, 6].includes(+steps[k + 1][0]) ? +steps[k + 1][0] : 3);
+    while (t < endMs && (t < segEnd || (!last && lp(t).h % nextL !== 0))){
+      if (L > 1 && t >= segEnd){ push(nextAligned(t, nextL), nextL); continue; }
+      step(L);
+    }
+  });
+  while (t < endMs) step(steps.length ? (+steps[steps.length - 1][0] || 3) : 3);
   return finishRows(rows);
 }
 

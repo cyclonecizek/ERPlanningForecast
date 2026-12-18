@@ -268,6 +268,36 @@ function constraintSummary(){
   const cons = constraintParams(prefs.exp || expStored);
   return cons.length ? "Constraints: " + cons.map((p, j) => j && !/^[A-Z]{2}/.test(p.title) ? p.title.charAt(0).toLowerCase() + p.title.slice(1) : p.title).join("; ") + "." : "No constraints set.";
 }
+/* row steps (exposure page): [[len, hours], ...] with len 1, 3 or 6 and hours null for "to the end";
+   older setups (and the burn and personal pages) only have exp.hourly: hourly for that many hours, then 3-hourly */
+const STEP_LENS = [[1, "Hourly"], [3, "3-hourly"], [6, "6-hourly"]];
+const STEP_PRESETS = [
+  ["Hourly 24 h, then 3-hourly", [[1, 24], [3, null]]],
+  ["Hourly 24 h, 3-hourly 48 h, then 6-hourly", [[1, 24], [3, 48], [6, null]]],
+  ["Hourly 12 h, then 3-hourly", [[1, 12], [3, null]]],
+  ["Hourly 48 h, then 3-hourly", [[1, 48], [3, null]]],
+  ["All hourly", [[1, null]]],
+  ["No hourly rows: 3-hourly", [[3, null]]],
+  ["No hourly rows: 3-hourly 48 h, then 6-hourly", [[3, 48], [6, null]]],
+  ["No hourly rows: 6-hourly", [[6, null]]],
+];
+function expSteps(e){
+  e = e || prefs.exp || {};
+  if (Array.isArray(e.steps) && e.steps.length) return e.steps.map(([l, h], k, a) => [[1, 3, 6].includes(+l) ? +l : 3, k === a.length - 1 || h == null || h === "" ? null : Math.max(1, Math.round(+h) || 1)]);
+  return e.hourly === "all" ? [[1, null]] : [[1, e.hourly == null ? 24 : +e.hourly || 0], [3, null]];
+}
+/* "hourly for the first 24 hours, 3-hour blocks for the next 48 hours, then 6-hour blocks to the end" */
+function stepsText(st){
+  const nm = l => l === 1 ? "hourly" : `${l}-hour blocks`;
+  st = st.filter(([l, h], k) => h !== 0 || k === st.length - 1);
+  if (st.length === 1) return `Rows are ${nm(st[0][0])} through the period.`;
+  return "Rows are " + st.map(([l, h], k) => k === st.length - 1 ? `then ${nm(l)} to the end of the period` : `${nm(l)} for the ${k ? "next" : "first"} ${h} hours`).join(", ") + ".";
+}
+const stepsCsv = st => st.map(([l, h]) => `${l}h:${h == null ? "end" : h}`).join(" ");
+function stepsFromCsv(t){
+  const out = String(t || "").split(/[\s;,]+/).filter(Boolean).map(x => { const m = x.match(/^(\d)\s*h?\s*:\s*(\d+|end)$/i); return m ? [+m[1], /end/i.test(m[2]) ? null : +m[2]] : null; });
+  return out.length && out.every(x => x && [1, 3, 6].includes(x[0])) ? out : null;
+}
 if (EXPO) applyExposureConfig(expStored);
 if (LMEF && HOOKS.config) HOOKS.config();
 const prefs = Object.assign({ wu: BURN || PERSONAL ? "mph" : undefined, enabled:{}, weight:{}, orient:"across", tz:"L", initials:"", link:true, clamp:true, hot:{}, site:SITES[0].id, param: BURN ? "rh" : "t" }, store.get(LS.prefs, {}));
@@ -776,7 +806,8 @@ function renderExpSetup(){
   if (el !== $("expStart")) $("expStart").value = dtInput(e.start);
   if (el !== $("expEnd")) $("expEnd").value = dtInput(e.end);
   $("expTz").textContent = zulu() ? "UTC" : tzAbbr(e.start);
-  $("expHourly").value = String(e.hourly);
+  if ($("expHourly")) $("expHourly").value = String(e.hourly);
+  if ($("expSteps") && !$("expSteps").contains(el)) renderStepsEd();
   const n = Math.round((e.end - e.start)/H);
   $("expLen").textContent = `${n} h window${S.rows ? `, ${S.rows.length} rows` : ""}`;
   $("expCustom").hidden = prefs.site !== "custom";
@@ -979,13 +1010,15 @@ function renderTpls(sel){
 function tplFromCurrent(name){
   const e = prefs.exp, s = SITES.find(x => x.id === prefs.site);
   return { id:"t" + Date.now().toString(36), name, op:e.op || name, site:prefs.site, custom: s && s.custom ? { ...e.custom } : null,
-    constraints: e.constraints.map(c => { const { id, ...rest } = c; return rest; }), hourly:e.hourly, hours:Math.round((e.end - e.start)/H), saved:Date.now() };
+    constraints: e.constraints.map(c => { const { id, ...rest } = c; return rest; }), hourly:e.hourly, steps: expSteps(e), clogo: (custLogo() || {}).name || "", hours:Math.round((e.end - e.start)/H), saved:Date.now() };
 }
 function applyTpl(t){
   const e = prefs.exp, newId = k => "c" + Date.now().toString(36) + k;
   e.op = t.op || t.name;
   e.constraints = (t.constraints || []).map((c, k) => ({ id:newId(k), ...c }));
   if (t.hourly != null) e.hourly = t.hourly;
+  if (Array.isArray(t.steps) && t.steps.length) e.steps = t.steps.map(x => [...x]); else delete e.steps;
+  if (t.clogo != null && PAGE === "exposure"){ const L = loadCLogos().find(x => x.name.toLowerCase() === String(t.clogo).toLowerCase()); e.clogo = L ? L.id : ""; if (t.clogo && !L) setTimeout(() => toast(`Customer logo "${t.clogo}" isn't saved on this computer: add it under Customer logo`), 1800); renderCLogos(); }
   if (t.hours) e.end = e.start + t.hours*H;
   let full = false;
   if (t.site === "custom" && t.custom){ const was = JSON.stringify(e.custom); e.custom = { ...t.custom }; full = JSON.stringify(e.custom) !== was; }
@@ -1016,6 +1049,157 @@ function bindTpls(){
       for (const t of inc){ if (!t || !t.name || !Array.isArray(t.constraints)) continue; const i = all.findIndex(x => x.name.toLowerCase() === t.name.toLowerCase()); const nt = { ...t, id: i >= 0 ? all[i].id : "t" + Date.now().toString(36) + n }; if (i >= 0) all[i] = nt; else all.push(nt); n++; }
       saveTpls(all); renderTpls(); toast(`Imported ${n} template${n === 1 ? "" : "s"}`);
     } catch (err) { toast("That isn't a templates file"); }
+  };
+}
+/* ---------- row steps editor (exposure page) ---------- */
+function renderStepsEd(){
+  const box = $("expSteps"); if (!box) return;
+  const st = expSteps(prefs.exp), key = JSON.stringify(st);
+  const preset = STEP_PRESETS.findIndex(([, v]) => JSON.stringify(v) === key);
+  box.innerHTML = `<span class="stl">Rows</span>` + st.map(([l, h], k) => {
+    const last = k === st.length - 1;
+    return `<span class="stp">${k ? `<span class="mut">then</span>` : ""}<select data-sl="${k}" aria-label="Row length, step ${k + 1}">${STEP_LENS.map(([v, n]) => `<option value="${v}"${v === l ? " selected" : ""}>${n}</option>`).join("")}</select>${last ? `<span class="mut">${st.length > 1 ? "to the end" : "through the window"}</span>` : `<span class="mut">for</span><input data-sh="${k}" type="number" min="1" max="192" step="1" value="${h}" aria-label="Hours, step ${k + 1}"><span class="mut">h</span>`}${st.length > 1 ? `<button type="button" class="x" data-sx="${k}" aria-label="Remove step ${k + 1}" title="Remove this step">×</button>` : ""}</span>`;
+  }).join("") + (st.length < 4 ? `<button type="button" class="lnk" data-sadd>+ step</button>` : "") +
+    `<select id="stepPreset" aria-label="Row presets"><option value="">${preset < 0 ? "Custom steps" : "Presets"}</option>${STEP_PRESETS.map(([n], k) => `<option value="${k}"${k === preset ? " selected" : ""}>${hesc(n)}</option>`).join("")}</select>`;
+}
+function setSteps(st){
+  prefs.exp.steps = st;
+  /* keep the older field in step for anything that still reads it */
+  prefs.exp.hourly = st[0][0] === 1 ? (st.length === 1 ? "all" : st[0][1]) : 0;
+  expChanged(false); renderStepsEd();
+}
+function bindStepsEd(){
+  const box = $("expSteps");
+  box.onchange = ev => {
+    const t = ev.target, st = expSteps(prefs.exp).map(x => [...x]);
+    if (t.id === "stepPreset"){ if (t.value !== "") setSteps(STEP_PRESETS[+t.value][1].map(x => [...x])); return; }
+    if (t.dataset.sl != null) st[+t.dataset.sl][0] = +t.value;
+    else if (t.dataset.sh != null) st[+t.dataset.sh][1] = Math.max(1, Math.min(192, Math.round(+t.value) || 1));
+    else return;
+    setSteps(st);
+  };
+  box.onclick = ev => {
+    const x = ev.target.closest("[data-sx]"), a = ev.target.closest("[data-sadd]"), st = expSteps(prefs.exp).map(y => [...y]);
+    if (x){ st.splice(+x.dataset.sx, 1); st[st.length - 1][1] = null; if (st.length === 1 && st[0][0] === 1) st[0][1] = null; setSteps(st); }
+    else if (a){ const lastL = st[st.length - 1][0]; st[st.length - 1][1] = st[st.length - 1][1] || 24; st.push([lastL === 1 ? 3 : 6, null]); setSteps(st); }
+  };
+}
+
+/* ---------- customer logos (exposure page) ----------
+   The forecaster adds the customer's logo once (PNG, JPG or SVG); it is kept in this browser only and
+   printed beside the 45 WS logo on the HTML, PDF and PowerPoint. Templates remember it by name. */
+const CLOGO_KEY = "expfx:v1:custlogos";
+const loadCLogos = () => store.get(CLOGO_KEY, []);
+const saveCLogos = x => store.set(CLOGO_KEY, x);
+function custLogo(){ if (PAGE !== "exposure" || !prefs.exp || !prefs.exp.clogo) return null; return loadCLogos().find(x => x.id === prefs.exp.clogo) || null; }
+/* any image the browser can draw, as a PNG data URL no larger than 900 x 300 */
+function imageToPng(file){
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      let w = img.naturalWidth || 600, h = img.naturalHeight || 200;
+      if (/svg/i.test(file.type || file.name) && (w < 50 || h < 50)){ const k0 = 300/Math.max(1, h); w *= k0; h *= k0; }
+      const k = Math.min(1, 300/h, 900/w), c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(w*k)); c.height = Math.max(1, Math.round(h*k));
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      try { res(c.toDataURL("image/png")); } catch (e) { rej(e); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("image")); };
+    img.src = url;
+  });
+}
+const dataUrlBytes = u => { const b = atob(String(u).split(",")[1] || ""), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; };
+/* the chosen customer logo in the shapes the products need (PDF image, base64 for HTML and PowerPoint) */
+async function custLogoImg(){
+  const c = custLogo(); if (!c) return null;
+  try { const png = dataUrlBytes(c.data), d = await decodeImage(png, "image/png"); return { ...d, png, b64: c.data.split(",")[1], name: c.name }; } catch (e) { return null; }
+}
+function renderCLogos(){
+  const sel = $("clogoSel"); if (!sel) return;
+  const all = loadCLogos().sort((a, b) => a.name.localeCompare(b.name)), cur = custLogo();
+  sel.innerHTML = `<option value="">None</option>` + all.map(x => `<option value="${x.id}"${cur && cur.id === x.id ? " selected" : ""}>${hesc(x.name)}</option>`).join("");
+  const pv = $("clogoPrev"); if (pv){ pv.hidden = !cur; if (cur) pv.src = cur.data; }
+  if ($("clogoDel")) $("clogoDel").hidden = !cur;
+}
+function bindCLogos(){
+  if (!$("clogoSel")) return;
+  renderCLogos();
+  $("clogoSel").onchange = e => { prefs.exp.clogo = e.target.value; savePrefs(); renderCLogos(); };
+  $("clogoFile").onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    let data; try { data = await imageToPng(f); } catch (err) { toast("That file isn't an image this browser can read (use PNG, JPG or SVG)"); return; }
+    const name = (f.name || "Customer").replace(/\.[a-z0-9]+$/i, "").replace(/[_-]+/g, " ").trim().slice(0, 40) || "Customer";
+    const all = loadCLogos(), same = all.find(x => x.name.toLowerCase() === name.toLowerCase());
+    const item = { id: same ? same.id : "L" + Date.now().toString(36), name, data };
+    try { localStorage.setItem(CLOGO_KEY, JSON.stringify([...all.filter(x => x !== same), item])); }
+    catch (err) { toast("Not enough room in this browser to keep that logo: try a smaller image"); return; }
+    prefs.exp.clogo = item.id; savePrefs(); renderCLogos(); toast(`Added the "${name}" logo (rename the file first to change its name)`);
+  };
+  $("clogoDel").onclick = () => {
+    const cur = custLogo(); if (!cur) return;
+    if (!confirm(`Remove the "${cur.name}" logo from this computer?`)) return;
+    saveCLogos(loadCLogos().filter(x => x.id !== cur.id)); prefs.exp.clogo = ""; savePrefs(); renderCLogos();
+  };
+}
+
+/* ---------- constraint templates as CSV (exposure page) ----------
+   One row per constraint; the template's own settings repeat on each row, so the file opens in Excel
+   and several templates can share one file. */
+const TPL_CSV_HEAD = ["template","operation","point","lat","lon","window_hours","rows","customer_logo","constraint","kind","height_ft","operator","value","unit"];
+const csvCell = v => { v = v == null ? "" : String(v); return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+function tplCsvLines(t){
+  const s = SITES.find(x => x.id === t.site) || EXP_POINTS.find(x => x.id === t.site);
+  const point = t.site === "custom" ? (t.custom && t.custom.name) || "Custom point" : s ? s.point : t.site || "";
+  const base = [t.name, t.op || t.name, point, t.site === "custom" && t.custom ? t.custom.lat : "", t.site === "custom" && t.custom ? t.custom.lon : "", t.hours || "", stepsCsv(expSteps(t)), t.clogo || ""];
+  const cons = (t.constraints || []).length ? t.constraints : [null];
+  return cons.map(c => [...base, ...(c ? [c.type, c.type === "temp" || c.type === "hail" ? "" : c.kind || "", c.type === "wind" ? c.h : "", c.type === "hail" ? "" : c.op, c.v, c.type === "hail" ? "%" : c.unit || ""] : ["", "", "", "", "", ""])].map(csvCell).join(","));
+}
+function tplCsv(list){ return [TPL_CSV_HEAD.join(","), ...list.flatMap(tplCsvLines)].join("\r\n") + "\r\n"; }
+function parseTplCsv(text){
+  const lines = String(text).replace(/^\uFEFF/, "").replace(/\r/g, "").split("\n").filter(l => l.trim() && !l.startsWith("#"));
+  const split = l => { const out = []; let cur = "", q = false; for (let i = 0; i < l.length; i++){ const ch = l[i]; if (q){ if (ch === '"' && l[i + 1] === '"'){ cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; } else if (ch === '"') q = true; else if (ch === ","){ out.push(cur); cur = ""; } else cur += ch; } out.push(cur); return out.map(x => x.trim()); };
+  const head = split(lines[0] || "").map(h => h.toLowerCase().replace(/[^a-z0-9]+/g, "_"));
+  if (!head.includes("constraint") && !head.includes("template")) throw new Error("not a template CSV");
+  const col = (r, n) => { const i = head.indexOf(n); return i >= 0 ? r[i] || "" : ""; };
+  const byName = new Map(), bad = [];
+  lines.slice(1).forEach((l, k) => {
+    const r = split(l), name = col(r, "template") || col(r, "operation") || "Imported template";
+    let t = byName.get(name.toLowerCase());
+    if (!t){
+      const point = col(r, "point"), lat = parseFloat(col(r, "lat")), lon = parseFloat(col(r, "lon")), nl = normLoc(point);
+      const s2 = EXP_POINTS.find(p => normLoc(p.point) === nl || normLoc(p.name) === nl || normLoc(p.id) === nl || normLoc(p.tag) === nl);
+      t = { name, op: col(r, "operation") || name, site: isFinite(lat) && isFinite(lon) ? "custom" : s2 ? s2.id : "", custom: isFinite(lat) && isFinite(lon) ? { name: point || "Custom point", lat, lon } : null,
+        hours: +col(r, "window_hours") || null, steps: stepsFromCsv(col(r, "rows")), clogo: col(r, "customer_logo"), constraints: [] };
+      if (!t.steps) delete t.steps;
+      byName.set(name.toLowerCase(), t);
+    }
+    const type = col(r, "constraint").toLowerCase(); if (!type) return;
+    const v = parseFloat(col(r, "value")), op = col(r, "operator").replace("≥", ">=").replace("≤", "<=") || ">=", unit = col(r, "unit"), kind = col(r, "kind").toLowerCase();
+    if (!isFinite(v)){ bad.push(k + 2); return; }
+    if (type === "wind") t.constraints.push({ type, h: Math.round(+col(r, "height_ft")) || 60, kind: /sus/.test(kind) ? "sust" : "peak", op: op === ">" ? ">" : ">=", v, unit: WIND_UNITS[unit] ? unit : "kt" });
+    else if (type === "temp" || type === "temperature") t.constraints.push({ type:"temp", op: ["<", "<=", ">", ">="].includes(op) ? op : ">", v, unit: /^c/i.test(unit) ? "C" : "F" });
+    else if (type === "rain") t.constraints.push({ type, kind: /tot/.test(kind) ? "total" : "rate", op: op === ">" ? ">" : ">=", v, unit: /mm/i.test(unit) ? "mm" : "in" });
+    else if (type === "hail") t.constraints.push({ type, v });
+    else bad.push(k + 2);
+  });
+  return { list: [...byName.values()], bad };
+}
+function bindTplCsv(){
+  if (!$("tplCsv")) return;
+  $("tplCsv").onclick = () => {
+    const name = ($("tplName").value || prefs.exp.op || "Operation").trim();
+    const t = tplFromCurrent(name), safe = name.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") || "Template";
+    download(new Blob([tplCsv([t])], { type:"text/csv" }), `Exposure_Constraints_${safe}.csv`);
+  };
+  $("tplCsvIn").onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    let res; try { res = parseTplCsv(await f.text()); } catch (err) { toast("That isn't a constraint template CSV (download one with Save as CSV to see the columns)"); return; }
+    if (!res.list.length){ toast("No templates found in that file"); return; }
+    const all = loadTpls(); let n = 0;
+    for (const t of res.list){ const i = all.findIndex(x => x.name.toLowerCase() === t.name.toLowerCase()); const nt = { ...t, id: i >= 0 ? all[i].id : "t" + Date.now().toString(36) + n, saved: Date.now() }; if (!nt.site) delete nt.site; if (i >= 0) all[i] = nt; else all.push(nt); n++; }
+    saveTpls(all); renderTpls(); applyTpl(res.list[0]);
+    if (res.list.length > 1) setTimeout(() => toast(`Saved ${res.list.length} templates from the file; loaded "${res.list[0].name}"`), 1200);
+    if (res.bad.length) setTimeout(() => toast(`Skipped line${res.bad.length > 1 ? "s" : ""} ${res.bad.join(", ")}: unknown constraint or no value`), 2600);
   };
 }
 /* ---------- personal page: setup, place search, map, summary ---------- */
@@ -1246,7 +1430,8 @@ function bindExp(){
     expChanged(false);
   };
   $("expStart").onchange = range; $("expEnd").onchange = range;
-  $("expHourly").onchange = e => { prefs.exp.hourly = e.target.value === "all" ? "all" : +e.target.value; expChanged(false); };
+  if ($("expHourly")) $("expHourly").onchange = e => { prefs.exp.hourly = e.target.value === "all" ? "all" : +e.target.value; delete prefs.exp.steps; expChanged(false); };
+  if ($("expSteps")) bindStepsEd();
   $("expQuick").onclick = ev => { const b = ev.target.closest("[data-q]"); if (!b) return; const st = Math.ceil(Date.now()/H)*H; prefs.exp.start = st; prefs.exp.end = st + (+b.dataset.q)*H; expChanged(false); };
   /* decimal degrees, or degrees and minutes (28 30.5N, 80 36W); S and W are negative */
   const cuCoord = (t, lonQ) => { t = String(t || "").trim().toUpperCase(); if (!t) return NaN; const neg = /[SW]/.test(t) || t.startsWith("-");
@@ -1293,7 +1478,7 @@ function bindExp(){
   if ($("addRain")) $("addRain").onclick = () => { prefs.exp.constraints.push({ id:newId(), type:"rain", kind:"rate", op:">=", v:0.5, unit:"in" }); expChanged(false); };
   if ($("addHail")) $("addHail").onclick = () => { if (prefs.exp.constraints.some(c => c.type === "hail")){ toast("There's already a hail constraint"); return; } prefs.exp.constraints.push({ id:newId(), type:"hail", v:15 }); expChanged(false); };
   if (BURN){ ["addRain", "addHail"].forEach(id => { if ($(id)) $(id).hidden = true; }); }
-  bindTpls();
+  bindTpls(); bindTplCsv(); bindCLogos();
   renderSchedExpo();
   $("schUse").onclick = () => useSchedExpo($("schSel").value);
   $("schSel").onchange = () => { const x = loadSched().find(y => y.id === $("schSel").value), n = $("schInfo"); if (!n) return; n.textContent = x ? [x.opnum && `Op ${x.opnum}`, x.jon && `JON ${x.jon}`, `${new Date(x.a).toISOString().slice(5, 16).replace("T", " ")}Z – ${new Date(x.b).toISOString().slice(5, 16).replace("T", " ")}Z`, x.location ? "" : "no pad given: choose the point after Use", x.notes].filter(Boolean).join(" · ") : ""; };
@@ -2839,6 +3024,8 @@ function openPublish(){
   $("pubInit").value = prefs.initials || "";
   const fm = prefs.fmt || { x:true, c:true, p:true, h:true };
   $("fmtX").checked = fm.x; $("fmtC").checked = fm.c; $("fmtP").checked = fm.p; $("fmtH").checked = fm.h;
+  if ($("fmtPD")) $("fmtPD").checked = !!fm.pd; if ($("fmtPP")) $("fmtPP").checked = !!fm.pp;
+  if ($("pubOrient")) $("pubOrient").textContent = prefs.orient === "down" ? "time down" : "time across";
   const qcRefresh = () => {
     const ids = [...$("pubSites").querySelectorAll("input:checked")].map(x => x.value);
     const msgs = [];
@@ -3062,7 +3249,7 @@ function planningPublicMeta(list, issued, by){
     headline: bits.join(" · "), summary:{ tmax: hi, tmin: lo, pop: Math.round(pp), ltg: Math.round(lt), sev: sev || null }, preview: planningPreview(list, issued) };
 }
 async function doPublish(){
-  const logo = await loadLogo();
+  const logo = await loadLogo(), clogo = await custLogoImg();
   const ids = [...$("pubSites").querySelectorAll("input:checked")].map(x => x.value);
   const by = ($("pubInit").value || "").trim().toUpperCase() || "WX";
   prefs.initials = by; $("initials").value = by; savePrefs();
@@ -3072,11 +3259,18 @@ async function doPublish(){
   let nfiles = 0;
   if ($("fmtX").checked){ download(workbook(list.map(([s, o]) => siteSheet(s, o, issued, by)), logo), `${FILE_BASE()}${tag}_${stamp}.xlsx`); nfiles++; }
   if ($("fmtC").checked){ setTimeout(() => download(new Blob([csvFor(list, issued, by)], { type:"text/csv" }), `${FILE_BASE()}${tag}_${stamp}.csv`), 300); nfiles++; }
-  const wantP = $("fmtP").checked, wantH = $("fmtH").checked;
+  const wantP = $("fmtP").checked, wantH = $("fmtH").checked, wantPD = !!($("fmtPD") && $("fmtPD").checked), wantPP = !!($("fmtPP") && $("fmtPP").checked);
+  /* the exposure products follow the table's layout; the planning forecast keeps its standard time-across product */
+  const down = prefs.orient === "down" && PAGE === "exposure";
   if (wantP || wantH){
-    const models = reportModel(list, issued, by);
-    if (wantP){ if (BURN) fwfPDF(logo).then(pdf => download(pdf, `${FILE_BASE()}${tag}_${stamp}.pdf`)); else setTimeout(() => download(pdfReport(models, logo), `${FILE_BASE()}${tag}_${stamp}.pdf`), 600); nfiles++; }
-    if (wantH){ setTimeout(() => download(new Blob([interactiveReport(list, issued, by, logo)], { type:"text/html" }), `${FILE_BASE()}${tag}_${stamp}.html`), 900); nfiles++; }
+    const models = reportModel(list, issued, by, { down });
+    if (wantP){ if (BURN) fwfPDF(logo).then(pdf => download(pdf, `${FILE_BASE()}${tag}_${stamp}.pdf`)); else setTimeout(() => download(pdfReport(models, logo, { down, clogo }), `${FILE_BASE()}${tag}_${stamp}.pdf`), 600); nfiles++; }
+    if (wantH){ setTimeout(() => download(new Blob([interactiveReport(list, issued, by, logo, clogo)], { type:"text/html" }), `${FILE_BASE()}${tag}_${stamp}.html`), 900); nfiles++; }
+  }
+  if (wantPD || wantPP){
+    const daily = reportModel(list, issued, by, { down, perDay:true });
+    if (wantPD){ setTimeout(() => download(pdfReport(daily, logo, { down, clogo }), `${FILE_BASE()}${tag}_${stamp}_by_day.pdf`), 1100); nfiles++; }
+    if (wantPP){ setTimeout(() => download(pptxReport(daily, logo, { down, clogo }), `${FILE_BASE()}${tag}_${stamp}_by_day.pptx`), 1400); nfiles++; }
   }
   /* a public copy for the products page (planning forecast only) */
   if ($("fmtPub") && $("fmtPub").checked){
@@ -3096,7 +3290,7 @@ async function doPublish(){
       archiveOfficial({ type:"planning", title:"Daily Planning Forecast", subtitle: list.map(([st]) => st.name).join(", "), issued, forecaster: by || "" },
         { csv: csvFor(list, issued, by, false), for: rec }); } } catch (e) { /* storage full */ }
   }
-  prefs.fmt = { x:$("fmtX").checked, c:$("fmtC").checked, p:wantP, h:wantH }; savePrefs();
+  prefs.fmt = { x:$("fmtX").checked, c:$("fmtC").checked, p:wantP, h:wantH, pd:wantPD, pp:wantPP }; savePrefs();
   ids.forEach(id => published[id] = { t: issued, by }); store.set(LS.pub, published);
   renderStatus();
   toast(`Published ${hhmm(issued, zulu())}${zulu() ? "Z" : ""}, ${nfiles} file${nfiles === 1 ? "" : "s"} downloaded`);
@@ -3114,16 +3308,23 @@ function tintRGB(p, v){
   if (p.kind === "sev" && v !== "-") return MIX([178,58,46], 0.08 + SEV.indexOf(v)*0.06);
   return null;
 }
-const MAXCOLS = 30;
+const MAXCOLS = 30, DOWNROWS = 36;
+/* the rows a product shows: switched-on rows that have a value somewhere (with no hourly rows, the 1 hr
+   chances are empty everywhere, so they drop out) */
+const productParams = o => { const noHr = PAGE === "exposure" && !expSteps(prefs.exp).some(([l]) => l === 1);
+  return shownParams().filter(p => !(noHr && (p.k === "pp1" || p.k === "lt1")) && (p.kind === "sev" || !o || !o[p.k] || o[p.k].some(v => v !== undefined))); };
 /* one model per site: header text plus pages of whole days, each with merged cells clipped to the page */
-function reportModel(list, issued, by){
-  const z = zulu(), tz = z ? "UTC" : tzAbbr(issued), rows = S.rows;
+/* opt.down: time runs down the page (pages hold fewer days); opt.perDay: one page (or slide) per day */
+function reportModel(list, issued, by, opt){
+  opt = opt || {};
+  const z = zulu(), tz = z ? "UTC" : tzAbbr(issued), rows = S.rows, MAXC = opt.down ? DOWNROWS : MAXCOLS;
   const iss = `${dayLabel(issued, z).wd}, ${dayLabel(issued, z).dt} ${new Date(issued).getUTCFullYear()} at ${hhmm(issued, z)} ${tz}`;
   const days = []; rows.forEach((r, i) => { const dk = dayKey(r.a, z); const d = days[days.length - 1]; if (d && d.dk === dk) d.cols.push(i); else days.push({ dk, cols:[i] }); });
   const pages = []; let cur = null;
-  for (const d of days){ if (!cur || cur.cols.length + d.cols.length > MAXCOLS){ cur = { days:[], cols:[] }; pages.push(cur); } cur.days.push(d); cur.cols.push(...d.cols); }
+  if (opt.perDay) days.forEach(d => pages.push({ days:[d], cols:[...d.cols], perDay:true }));
+  else for (const d of days){ if (!cur || cur.cols.length + d.cols.length > MAXC){ cur = { days:[], cols:[] }; pages.push(cur); } cur.days.push(d); cur.cols.push(...d.cols); }
   /* fold a short last page (day 7 on its own) into the one before */
-  if (pages.length > 1){ const L = pages[pages.length - 1], P2 = pages[pages.length - 2]; if (L.cols.length <= 8 && P2.cols.length + L.cols.length <= 36){ P2.days.push(...L.days); P2.cols.push(...L.cols); pages.pop(); } }
+  if (!opt.perDay && pages.length > 1){ const L = pages[pages.length - 1], P2 = pages[pages.length - 2]; if (L.cols.length <= 8 && P2.cols.length + L.cols.length <= MAXC + 6){ P2.days.push(...L.days); P2.cols.push(...L.cols); pages.pop(); } }
   const tlab = r => { const a = hhmm(r.a, z).slice(0, 2); return r.len === 1 ? a : `${a}–${hhmm(r.b, z).slice(0, 2)}`; };
   return list.map(([s, OFs]) => {
     const o = OFs.o;
@@ -3134,10 +3335,10 @@ function reportModel(list, issued, by){
       qpf: qpfShown() ? qpfDaily(s.id, o) : null,
       pages: pages.map(pg => {
         const set = new Set(pg.cols);
-        const dayHdr = pg.days.map((d, j) => { const L = dayLabel(rows[d.cols[0]].a, z); const nm = d.dk === dayKey(issued, z) ? "Today" : d.dk === dayKey(issued + 24*H, z) ? "Tomorrow" : L.wd; return { label: d.cols.length >= 3 ? `${nm}, ${L.dt}` : L.dt, n:d.cols.length }; });
+        const dayHdr = pg.days.map((d, j) => { const L = dayLabel(rows[d.cols[0]].a, z); const nm = d.dk === dayKey(issued, z) ? "Today" : d.dk === dayKey(issued + 24*H, z) ? "Tomorrow" : L.wd; return { label: d.cols.length >= 3 || opt.down ? `${nm}, ${L.dt}` : L.dt, short: `${L.wd.slice(0, 3)} ${L.dt}`, full: `${L.wd}, ${L.dt}`, n:d.cols.length }; });
         const times = pg.cols.map(i => ({ t:tlab(rows[i]), sub: rows[i].len > 1 ? rows[i].len + " h" : "", day: pg.days.some(d => d.cols[0] === i) }));
         const groups = [];
-        for (const p of shownParams()){
+        for (const p of productParams(o)){
           let g = groups[groups.length - 1]; if (!g || g.g !== grpLabel(p.g)){ g = { g:grpLabel(p.g), rows:[] }; groups.push(g); }
           const spm = spanMap(p.k), cells = [];
           pg.cols.forEach((i, ci) => {
@@ -3152,7 +3353,7 @@ function reportModel(list, issued, by){
           });
           g.rows.push({ label: p.kind === "sev" ? (p.k === "ero" ? "WPC excessive rain" : "SPC category") : colLabel(p, s), sub: p.s, cells });
         }
-        return { dayHdr, times, groups };
+        return { dayHdr, times, groups, dayTitle: pg.perDay ? dayHdr[0].full : "" };
       }),
     };
   });
@@ -3225,20 +3426,20 @@ function tintA(p, v){
 function productNote(){
   if (PERSONAL) return "Times are local to the forecast point. Chances are the chance of the event at any time in the row. Winds and gusts are at the standard 10 m height." + (prefs.exp && prefs.exp.marine ? ` Seas, wind waves and swell are in feet, as the range between the ${ordinal((prefs.seaPct || [25, 75])[0])} and ${ordinal((prefs.seaPct || [25, 75])[1])} percentiles of the wave models.` : "");
   if (BURN) return "Rows are hourly. Prescription rows give the chance each criterion, and all of them together, is met through the hour. Mixing height is above ground; transport wind is the mean wind through the mixed layer; ventilation is mixing height × transport wind. LDSI is the Lavdas dispersion index and LVORI the MFL table from humidity and LDSI; the inversion base is where temperature first rises with height (0 ft = surface-based). Winds are in the selected unit; temperatures in °F.";
-  const blocks = EXPO ? `Rows are hourly for the first ${prefs.exp && prefs.exp.hourly != null ? prefs.exp.hourly : 24} hours, then 3-hour blocks to the end of the period.` : "Rows are hourly for the first 24 hours, then 3-hour blocks through day 5 and 6-hour blocks on days 6 and 7.";
+  const blocks = EXPO ? stepsText(expSteps(prefs.exp)) : "Rows are hourly for the first 24 hours, then 3-hour blocks through day 5 and 6-hour blocks on days 6 and 7.";
   return `${blocks} In blocks, temperature shows the warmest value for daytime blocks and the coolest for overnight blocks, winds show the block maximum, and probabilities are the chance of the event at any time in the period shown. 3 hr and 6 hr probabilities cover the 3 or 6 hours starting at that time.${EXPO ? " Constraint probabilities are the chance that the constraint is met at any time in the row." : ""} Winds are in the selected unit; temperatures in °F.`;
 }
-function interactiveReport(list, issued, by, logo){
+function interactiveReport(list, issued, by, logo, clogo){
   const rows = S.rows.map(r => ({ a:r.a, b:r.b, len:r.len }));
   const r2 = v => v == null ? null : Math.round(v*10)/10;
   const data = {
     product: productName(list[0] && list[0][0]), issued, by, tz:TZ, units:wuLabel(), expo:!!EXPO,
     constraints: EXPO ? constraintSummary() : "", note: productNote(), summary: PERSONAL ? persSummary() : null,
-    logo: logo ? `data:image/png;base64,${logo.b64}` : null, rows,
+    logo: logo ? `data:image/png;base64,${logo.b64}` : null, clogo: clogo ? `data:image/png;base64,${clogo.b64}` : null, clogoName: clogo ? clogo.name : "", orient: PAGE === "exposure" ? (prefs.orient === "down" ? "down" : "across") : null, rows,
     sites: list.map(([st, OFs]) => ({
       id:st.id, name: EXPO ? st.point : st.name, point:st.point, lat:st.lat, lon:st.lon,
       qpf: qpfShown() ? (q => q && q.days.length ? { pcts:q.pcts, start:q.startText, days:q.days.map(d => ({ a:d.A, b:d.b, partial:d.partial, lo:d.lo, mid:d.mid, hi:d.hi })) } : null)(qpfDaily(st.id, OFs.o)) : null,
-      params: shownParams().map(p => {
+      params: productParams(OFs.o).map(p => {
         const spm = spanMap(p.k);
         return { k:p.k, label: p.kind === "sev" ? (p.k === "ero" ? "WPC excessive rain" : "SPC category") : colLabel(p, st), sub:p.s || "", group:p.g, kind:p.kind, wind:isWind(p), unit:p.unit || "", thr:p.thr || [], cons:!!p.cons, limit: p.cons ? p.v : null,
           cells: rows.map((r, i) => {
@@ -3256,7 +3457,7 @@ function interactiveReport(list, issued, by, logo){
 :root[data-theme=dark]{--bg:#0E141B;--panel:#151D26;--ink:#E7EDF2;--ink2:#A9B6C2;--ink3:#7F8D99;--rule:#2A3643;--rule2:#1F2933;--acc:#46B3BC;--ed:#E0B25A;--fa:.55;color-scheme:dark}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 "Segoe UI",system-ui,-apple-system,Arial,sans-serif}
 header.top{display:flex;gap:16px;align-items:center;padding:16px 22px;background:var(--panel);border-bottom:1px solid var(--rule)}header.top img{height:64px;width:auto}
-header.top h1{margin:0;font-size:22px}header.top p{margin:3px 0 0;color:var(--ink2);font-size:13px}
+header.top img.clogo{margin-left:auto;max-width:220px;object-fit:contain}header.top h1{margin:0;font-size:22px}header.top p{margin:3px 0 0;color:var(--ink2);font-size:13px}
 .bar{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:10px 22px;background:var(--panel);border-bottom:1px solid var(--rule);box-shadow:0 2px 6px rgba(0,0,0,.04)}
 .seg{display:inline-flex;border:1px solid var(--rule);border-radius:8px;overflow:hidden}.seg button{border:0;background:none;color:var(--ink2);padding:6px 11px;font:600 13px inherit;cursor:pointer}.seg button[aria-pressed=true]{background:var(--ink);color:var(--panel)}
 select,.btn{border:1px solid var(--rule);border-radius:8px;background:var(--panel);color:var(--ink);padding:6px 10px;font:13px inherit;cursor:pointer}
@@ -3282,7 +3483,7 @@ table.down th.t{position:sticky;left:0;z-index:2;text-align:left}table.down tr.d
 footer{color:var(--ink3);font-size:12px;padding:14px 22px 30px}
 @media print{.bar,.tabs,.days,.tip{display:none!important}.tw{max-height:none;overflow:visible;border:0}thead th,th.g,th.l{position:static}body{background:#fff}.card{border:0;padding:0}.site{display:block!important;page-break-after:always}}`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${hesc(data.product)}</title><style>${css}</style></head><body>
-<header class="top">${data.logo ? `<img src="${data.logo}" alt="45th Weather Squadron">` : ""}<div><h1>${hesc(data.product)}</h1><p id="hsub"></p></div></header>
+<header class="top">${data.logo ? `<img src="${data.logo}" alt="45th Weather Squadron">` : ""}<div><h1>${hesc(data.product)}</h1><p id="hsub"></p></div>${data.clogo ? `<img class="clogo" src="${data.clogo}" alt="${hesc(data.clogoName || "Customer")}">` : ""}</header>
 <div class="bar" role="toolbar" aria-label="View options">
 <span class="seg" id="vw"><button data-v="table" aria-pressed="true">Table</button><button data-v="graphs" aria-pressed="false">Graphs</button></span>
 <span class="seg" id="orient"><button data-o="across" aria-pressed="true">Time across</button><button data-o="down" aria-pressed="false">Time down</button></span>
@@ -3306,6 +3507,8 @@ function reportViewer(){
   const UF = { kt:1, mph:1/0.868976, "m/s":1/1.943844, "ft/s":1/0.592484, "km/h":1/0.539957 };
   const st = { site:0, view:"table", orient:"across", z:"L", wu:D.units, groups:null };
   try { Object.assign(st, JSON.parse(localStorage.getItem("erwx:product") || "{}")); } catch (e) { /* ignore */ }
+  /* open in the layout the forecaster published (the reader can still switch) */
+  if (D.orient) st.orient = D.orient;
   if (st.site >= D.sites.length) st.site = 0;
   const esc = s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const save = () => { try { const { site, view, orient, z, wu } = st; localStorage.setItem("erwx:product", JSON.stringify({ site, view, orient, z, wu })); } catch (e) { /* ignore */ } };
@@ -3448,9 +3651,12 @@ function reportViewer(){
 }
 
 /* ---------- PDF (hand-built, Helvetica, US Letter landscape) ---------- */
-function pdfReport(models, logo){
-  const W = 792, Hp = 612, M = 28, ops = [];
+function pdfReport(models, logo, opt){
+  opt = opt || {};
+  const W = 792, Hp = 612, M = 28, ops = [], clogo = opt.clogo || null;
   const LH = logo ? 46 : 0, LW = logo ? LH*logo.rw/logo.rh : 0, TX = logo ? M + LW + 10 : M;
+  /* the customer logo, top right, no taller than the 45 WS logo and at most 150 pt wide */
+  const CH = clogo ? Math.min(46, 150*clogo.rh/clogo.rw) : 0, CW = clogo ? CH*clogo.rw/clogo.rh : 0, RX = clogo ? W - M - CW - 10 : W - M;
   const pages = [];
   let cs = [];
   const f = n => (+n).toFixed(2);
@@ -3479,19 +3685,78 @@ function pdfReport(models, logo){
     }
     return { gw: Math.min(130, Math.ceil(gw)), lw: Math.min(170, Math.ceil(lw)) };
   };
+  /* time down: a row per forecast time, a column per parameter, the day named down the left */
+  const downTable = (m, pg, pi, top) => {
+    const cols = pg.groups.flatMap(g => g.rows.map(r => ({ g:g.g, r })));
+    const ncol = cols.length, nrow = pg.times.length, dw = 50, tcw = 34, x0 = M + dw + tcw;
+    const cw = Math.min(56, (W - M - x0)/Math.max(1, ncol)), gh = 20, lh2 = 22;
+    const foot = 16, rh = Math.max(9, Math.min(13.2, (Hp - M - foot - (top + gh + lh2))/Math.max(1, nrow)));
+    const fs = Math.min(7, rh*0.58), right = x0 + ncol*cw, xcol = k => x0 + k*cw;
+    /* group header (wrapped over its columns) and parameter labels */
+    rect(M, top, right - M, gh + lh2, [244,247,247]);
+    text("Day", M + 3, top + gh + lh2 - 5, 7, { bold:true, color:[75,90,104] });
+    text("Time", M + dw + 3, top + gh + lh2 - 5, 7, { bold:true, color:[75,90,104] });
+    let k = 0;
+    pg.groups.forEach(g => {
+      const w = g.rows.length*cw, x = xcol(k), words = g.g.split(" "), lines = []; let ln = "";
+      for (const wd of words){ const t2 = ln ? ln + " " + wd : wd; if (tw(t2, 6.5, true) > w - 4 && ln){ lines.push(ln); ln = wd; } else ln = t2; }
+      if (ln) lines.push(ln);
+      lines.slice(0, 2).forEach((l2, j) => text(l2, x + w/2, top + 8 + j*7.5, fitText(l2, w - 3, 6.5, true), { bold:true, align:"c" }));
+      if (k) line(x, top, x, top + gh + lh2, 0.6, 0.8);
+      k += g.rows.length;
+    });
+    line(x0, top + gh, right, top + gh, 0.8, 0.4);
+    cols.forEach((c, j) => {
+      const x = xcol(j) + cw/2;
+      text(c.r.label, x, top + gh + 9, fitText(c.r.label, cw - 3, 6.8, true), { bold:true, align:"c", color:[75,90,104] });
+      if (c.r.sub) text(c.r.sub, x, top + gh + 17, fitText(c.r.sub, cw - 3, 5.6, false), { align:"c", color:[125,139,151] });
+    });
+    let y = top + gh + lh2;
+    line(M, y, right, y, 0.07, 1);
+    const yrow = i => y + i*rh;
+    /* cells: each parameter's cells run down its column, merged over the times they cover */
+    cols.forEach((c, j) => {
+      let i = 0;
+      for (const cell of c.r.cells){
+        const yy = yrow(i), hh = cell.span*rh, x = xcol(j);
+        if (cell.fill) rect(x, yy, cw, hh, cell.fill);
+        text(cell.text, x + cw/2, yy + hh/2 + fs*0.36, fitText(cell.text, cw - 3, fs, false), { align:"c", color: cell.muted ? [154,166,176] : undefined });
+        line(x, yy + hh, x + cw, yy + hh, 0.86, 0.4);
+        i += cell.span;
+      }
+    });
+    /* times, and each day's name over its rows */
+    pg.times.forEach((t, i) => { text(t.t, M + dw + tcw/2, yrow(i) + rh/2 + fs*0.36, fitText(t.t, tcw - 3, fs, true), { bold:true, align:"c" }); line(M + dw, yrow(i + 1), x0, yrow(i + 1), 0.86, 0.4); });
+    let r0 = 0;
+    pg.dayHdr.forEach((d, j) => {
+      rect(M, yrow(r0), dw, d.n*rh, [244,247,247]);
+      const parts = d.label.split(", "); const L1 = parts.length > 1 ? parts[0] : d.label, L2 = parts.length > 1 ? parts.slice(1).join(", ") : "";
+      text(L1, M + 3, yrow(r0) + 9, fitText(L1, dw - 5, 7, true), { bold:true });
+      if (L2 && d.n*rh > 16) text(L2, M + 3, yrow(r0) + 17, fitText(L2, dw - 5, 6.5, false), { color:[75,90,104] });
+      if (j) line(M, yrow(r0), right, yrow(r0), 0.45, 1.2);
+      r0 += d.n;
+    });
+    const yb = yrow(nrow);
+    for (let j = 0; j <= ncol; j++) line(xcol(j), top + (j && !pg.groups.some((g, q) => pg.groups.slice(0, q).reduce((a, b) => a + b.rows.length, 0) === j) ? gh : 0), xcol(j), yb, j ? 0.84 : 0.45, j ? 0.4 : 1);
+    line(M, top, right, top, 0.6, 0.6); line(M, top, M, yb, 0.6, 0.6); line(right, top, right, yb, 0.6, 0.6); line(M, yb, right, yb, 0.6, 0.8);
+    line(M + dw, top + gh + lh2, M + dw, yb, 0.6, 0.6);
+    text("Time runs down the page. 3 hr and 6 hr probabilities cover the 3 or 6 hours starting at that time; a 1 hr chance appears only on hourly rows and a 3 hr chance only on rows of 3 hours or less.", M, Math.min(Hp - M + 8, yb + 12), 6.5, { color:[125,139,151] });
+  };
   for (const m of models){
     m.pages.forEach((pg, pi) => {
       cs = [];
       if (logo) cs.push(`q ${f(LW)} 0 0 ${f(LH)} ${f(M)} ${f(Hp - M + 4 - LH)} cm /Im1 Do Q`);
+      if (clogo) cs.push(`q ${f(CW)} 0 0 ${f(CH)} ${f(W - M - CW)} ${f(Hp - M + 4 - Math.max(CH, LH)/2 - CH/2)} cm /Im2 Do Q`);
       const ty = logo ? M + 14 : M + 12;
-      text(m.title, TX, ty, fitText(m.title, W - M - TX - 60, 13, true), { bold:true });
+      const ttl = pg.dayTitle ? `${m.title} · ${pg.dayTitle}` : m.title;
+      text(ttl, TX, ty, fitText(ttl, RX - TX - 60, 13, true), { bold:true });
       { /* long subtitles (a burn prescription, many constraints) wrap onto up to three lines */
         const words = String(m.sub).split(" "), lines = []; let ln = "";
-        for (const w of words){ const t2 = ln ? ln + " " + w : w; if (tw(t2, 7.5, false) > W - M - TX && ln){ lines.push(ln); ln = w; } else ln = t2; }
+        for (const w of words){ const t2 = ln ? ln + " " + w : w; if (tw(t2, 7.5, false) > RX - TX && ln){ lines.push(ln); ln = w; } else ln = t2; }
         if (ln) lines.push(ln);
         const keep = lines.slice(0, 3); if (lines.length > 3) keep[2] = lines.slice(2).join(" ");
-        keep.forEach((l2, k) => text(l2, TX, ty + 13 + k*9, k === 2 ? fitText(l2, W - M - TX, 7.5, false) : 7.5, { color:[75,90,104] })); }
-      if (m.pages.length > 1) text(`Page ${pi + 1} of ${m.pages.length}`, W - M, M + 12, 7.5, { align:"r", color:[125,139,151] });
+        keep.forEach((l2, k) => text(l2, TX, ty + 13 + k*9, k === 2 ? fitText(l2, RX - TX, 7.5, false) : 7.5, { color:[75,90,104] })); }
+      if (m.pages.length > 1) text(`Page ${pi + 1} of ${m.pages.length}`, RX, M + 12, 7.5, { align:"r", color:[125,139,151] });
       const { gw, lw } = m._hw || (m._hw = headerWidths(m)), x0 = M + gw + lw, ncol = pg.times.length;
       let top = M + Math.max(38, LH + 4);
       /* personal page: main concerns and discussion above the table on the first page */
@@ -3505,7 +3770,8 @@ function pdfReport(models, logo){
         if (dl.length){ text("Discussion", M + 8, yy, 8.5, { bold:true }); yy += 11; dl.forEach(l2 => { text(l2, M + 8, yy, 8); yy += 10; }); }
         top += bh + 8;
       }
-      const cw = Math.min(24, (W - M - x0)/ncol), dh = 12, th = 18, rh = 13.2;
+      if (opt.down){ downTable(m, pg, pi, top); pages.push(cs.join("\n")); return; }
+      const cw = Math.min(pg.dayTitle ? 30 : 24, (W - M - x0)/ncol), dh = 12, th = 18, rh = 13.2;
       const xcol = ci => x0 + ci*cw;
       /* day header */
       rect(M, top, gw + lw + ncol*cw, dh + th, [244,247,247]);
@@ -3559,9 +3825,112 @@ function pdfReport(models, logo){
       pages.push(cs.join("\n"));
     });
   }
-  return pdfAssemble(pages, logo, W, Hp);
+  return pdfAssemble(pages, logo, W, Hp, clogo ? { image2: clogo } : undefined);
 }
 
+
+/* ---------- PowerPoint (hand-built OOXML, 16:9, one slide per page of the model) ---------- */
+function pptxReport(models, logo, opt){
+  opt = opt || {};
+  const E = 914400, SW = 12192000, SH = 6858000, MG = Math.round(0.3*E), clogo = opt.clogo || null, enc = new TextEncoder();
+  const NS = `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"`;
+  const X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  const hex = c => c ? c.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("").toUpperCase() : null;
+  const grp = `<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>`;
+  const run = (t, sz, o = {}) => `<a:r><a:rPr lang="en-US" sz="${Math.round(sz*100)}"${o.b ? ' b="1"' : ""} dirty="0"><a:solidFill><a:srgbClr val="${o.c || "13202E"}"/></a:solidFill><a:latin typeface="Arial"/><a:cs typeface="Arial"/></a:rPr><a:t>${xesc(t)}</a:t></a:r>`;
+  let sid = 10;
+  const textBox = (x, y, w, h, paras) => `<p:sp><p:nvSpPr><p:cNvPr id="${sid++}" name="Text ${sid}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${Math.round(x)}" y="${Math.round(y)}"/><a:ext cx="${Math.round(w)}" cy="${Math.round(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t"><a:normAutofit/></a:bodyPr><a:lstStyle/>${paras.map(pp => `<a:p>${pp}</a:p>`).join("")}</p:txBody></p:sp>`;
+  const pic = (rid, x, y, w, h, name) => `<p:pic><p:nvPicPr><p:cNvPr id="${sid++}" name="${xesc(name)}" descr="${xesc(name)}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="${Math.round(x)}" y="${Math.round(y)}"/><a:ext cx="${Math.round(w)}" cy="${Math.round(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
+  const ln = (side, w, c) => `<a:${side} w="${w}" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:srgbClr val="${c}"/></a:solidFill><a:prstDash val="solid"/></a:${side}>`;
+  /* one table cell; c: { t, sub, b, fill, mut, align, gs, rs, hm, vm, thickL, thickT } */
+  const cell = (c, sz) => {
+    const attrs = (c.gs > 1 ? ` gridSpan="${c.gs}"` : "") + (c.rs > 1 ? ` rowSpan="${c.rs}"` : "") + (c.hm ? ' hMerge="1"' : "") + (c.vm ? ' vMerge="1"' : "");
+    const body = c.t == null || c.t === "" ? `<a:p><a:pPr algn="${c.align || "ctr"}"/><a:endParaRPr lang="en-US" sz="${Math.round(sz*100)}" dirty="0"/></a:p>`
+      : `<a:p><a:pPr algn="${c.align || "ctr"}"/>${run(c.t, sz, { b:c.b, c: c.mut ? "9AA6B0" : c.ink || "13202E" })}</a:p>${c.sub ? `<a:p><a:pPr algn="${c.align || "ctr"}"/>${run(c.sub, sz*0.8, { c:"7D8B97" })}</a:p>` : ""}`;
+    return `<a:tc${attrs}><a:txBody><a:bodyPr/><a:lstStyle/>${body}</a:txBody><a:tcPr marL="22860" marR="22860" marT="9144" marB="9144" anchor="${c.anchor || "ctr"}">${ln("lnL", c.thickL ? 19050 : 6350, c.thickL ? "7D8B97" : "D4DBDF")}${ln("lnR", 6350, "D4DBDF")}${ln("lnT", c.thickT ? 19050 : 6350, c.thickT ? "7D8B97" : "D4DBDF")}${ln("lnB", 6350, "D4DBDF")}${c.fill ? `<a:solidFill><a:srgbClr val="${c.fill}"/></a:solidFill>` : "<a:noFill/>"}</a:tcPr></a:tc>`;
+  };
+  const HEADF = "F4F7F7";
+  /* build the grid of cells for one page, in either layout */
+  function grid(pg){
+    const g = [], widths = [];
+    if (!opt.down){
+      const n = pg.times.length, gw = 1.05*E, lw = 1.25*E, tw0 = (SW - 2*MG - gw - lw)/Math.max(1, n);
+      widths.push(gw, lw, ...Array(n).fill(tw0));
+      const dayStart = new Set(); let k = 0; pg.dayHdr.forEach(d => { dayStart.add(k); k += d.n; });
+      const r0 = [{ t:"", gs:2, fill:HEADF }, { hm:true, fill:HEADF }]; k = 0;
+      pg.dayHdr.forEach(d => { r0.push({ t:d.label, b:true, gs:d.n, align:"l", fill:HEADF, thickL: k > 0 }); for (let j = 1; j < d.n; j++) r0.push({ hm:true, fill:HEADF }); k += d.n; });
+      g.push(r0);
+      g.push([{ t:"Parameter", b:true, gs:2, align:"l", fill:HEADF, ink:"4B5A68" }, { hm:true, fill:HEADF }, ...pg.times.map((t, i) => ({ t:t.t, sub:t.sub, b:true, fill:HEADF, thickL: i > 0 && dayStart.has(i) }))]);
+      pg.groups.forEach(G => G.rows.forEach((r, ri) => {
+        const row = [ri === 0 ? { t:G.g, b:true, rs:G.rows.length, align:"l", anchor:"t", fill:HEADF } : { vm:true, fill:HEADF }, { t:r.label, sub:r.sub, b:true, align:"l", ink:"4B5A68" }];
+        let i = 0; r.cells.forEach(c => { row.push({ t:c.text, gs:c.span, fill:hex(c.fill), mut:c.muted, thickL: i > 0 && dayStart.has(i) }); for (let j = 1; j < c.span; j++) row.push({ hm:true, fill:hex(c.fill) }); i += c.span; });
+        g.push(row);
+      }));
+    } else {
+      const cols = pg.groups.flatMap(G => G.rows.map(r => ({ G, r }))), n = cols.length, dw = 0.95*E, tw1 = 0.6*E, pw = (SW - 2*MG - dw - tw1)/Math.max(1, n);
+      widths.push(dw, tw1, ...Array(n).fill(pw));
+      const gStart = new Set(); let k = 0; pg.groups.forEach(G => { gStart.add(k); k += G.rows.length; });
+      const r0 = [{ t:"", gs:2, fill:HEADF }, { hm:true, fill:HEADF }]; k = 0;
+      pg.groups.forEach(G => { r0.push({ t:G.g, b:true, gs:G.rows.length, fill:HEADF, thickL: k > 0 }); for (let j = 1; j < G.rows.length; j++) r0.push({ hm:true, fill:HEADF }); k += G.rows.length; });
+      g.push(r0);
+      g.push([{ t:"Day", b:true, align:"l", fill:HEADF, ink:"4B5A68" }, { t:"Time", b:true, fill:HEADF, ink:"4B5A68" }, ...cols.map((c, j) => ({ t:c.r.label, sub:c.r.sub, b:true, fill:HEADF, ink:"4B5A68", thickL: j > 0 && gStart.has(j) }))]);
+      const nt = pg.times.length, body = Array.from({ length:nt }, () => []);
+      let r = 0; const dayStart = new Set();
+      pg.dayHdr.forEach(d => { dayStart.add(r); body[r].push({ t:d.label, b:true, rs:d.n, align:"l", anchor:"t", fill:HEADF, thickT: r > 0 }); for (let j = 1; j < d.n; j++) body[r + j].push({ vm:true, fill:HEADF }); r += d.n; });
+      pg.times.forEach((t, i) => body[i].push({ t: t.t, b:true, thickT: i > 0 && dayStart.has(i) }));
+      cols.forEach((c, j) => { let i = 0; c.r.cells.forEach(x => { body[i].push({ t:x.text, rs:x.span, fill:hex(x.fill), mut:x.muted, thickL: j > 0 && gStart.has(j), thickT: i > 0 && dayStart.has(i) }); for (let q = 1; q < x.span; q++) body[i + q].push({ vm:true, fill:hex(x.fill), thickL: j > 0 && gStart.has(j) }); i += x.span; }); });
+      g.push(...body);
+    }
+    return { g, widths };
+  }
+  const slides = [], media = [];
+  if (logo && logo.png) media.push(["image1.png", logo.png]);
+  if (clogo && clogo.png) media.push(["image2.png", clogo.png]);
+  for (const m of models){
+    m.pages.forEach((pg, pi) => {
+      sid = 10;
+      const { g, widths } = grid(pg), nrow = g.length, top = Math.round(1.3*E), avail = SH - top - Math.round(0.45*E);
+      const rh = Math.round(Math.min(0.34*E, avail/nrow)), sz = Math.max(6, Math.min(9, rh/E*72*0.5)), tableH = rh*nrow;
+      let sp = "";
+      const LH = 0.85*E, LW = logo ? LH*logo.rw/logo.rh : 0;
+      if (logo && logo.png) sp += pic("rId2", MG, 0.22*E, LW, LH, "45th Weather Squadron");
+      let CWd = 0;
+      if (clogo && clogo.png){ const ch = Math.min(0.85*E, 2.4*E*clogo.rh/clogo.rw); CWd = ch*clogo.rw/clogo.rh; sp += pic(logo && logo.png ? "rId3" : "rId2", SW - MG - CWd, 0.22*E + (0.85*E - ch)/2, CWd, ch, clogo.name || "Customer"); }
+      const tx = MG + (LW ? LW + 0.15*E : 0), twid = SW - MG - tx - (CWd ? CWd + 0.2*E : 0);
+      const ttl = pg.dayTitle ? `${m.title} · ${pg.dayTitle}` : m.title;
+      sp += textBox(tx, 0.24*E, twid, 0.42*E, [run(ttl, 20, { b:true })]);
+      sp += textBox(tx, 0.68*E, twid, 0.55*E, [run(m.sub, 10, { c:"4B5A68" })]);
+      const rowsX = g.map(row => `<a:tr h="${rh}">${row.map(c => cell(c, sz)).join("")}</a:tr>`).join("");
+      sp += `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${sid++}" name="Forecast table"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${MG}" y="${top}"/><a:ext cx="${Math.round(widths.reduce((a, b) => a + b, 0))}" cy="${tableH}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1"/><a:tblGrid>${widths.map(w => `<a:gridCol w="${Math.round(w)}"/>`).join("")}</a:tblGrid>${rowsX}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+      sp += textBox(MG, SH - 0.38*E, SW - 2*MG, 0.3*E, [run("3 hr and 6 hr probabilities cover the 3 or 6 hours starting at that time; a 1 hr chance appears only on hourly rows and a 3 hr chance only on rows of 3 hours or less." + (m.pages.length > 1 ? `   Slide ${pi + 1} of ${m.pages.length} for ${m.site.point || m.site.name}.` : ""), 8, { c:"7D8B97" })]);
+      slides.push(`${X}<p:sld ${NS}><p:cSld><p:spTree>${grp}${sp}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`);
+    });
+  }
+  const theme = `${X}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Forecast"><a:themeElements><a:clrScheme name="Forecast"><a:dk1><a:srgbClr val="13202E"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="1F2933"/></a:dk2><a:lt2><a:srgbClr val="F4F7F7"/></a:lt2><a:accent1><a:srgbClr val="0E7C86"/></a:accent1><a:accent2><a:srgbClr val="B5862B"/></a:accent2><a:accent3><a:srgbClr val="2F7A4A"/></a:accent3><a:accent4><a:srgbClr val="B23A2E"/></a:accent4><a:accent5><a:srgbClr val="4B5A68"/></a:accent5><a:accent6><a:srgbClr val="7D8B97"/></a:accent6><a:hlink><a:srgbClr val="0E7C86"/></a:hlink><a:folHlink><a:srgbClr val="4B5A68"/></a:folHlink></a:clrScheme><a:fontScheme name="Forecast"><a:majorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="Forecast"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>`;
+  const master = `${X}<p:sldMaster ${NS}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree>${grp}</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle><a:lvl1pPr><a:defRPr sz="3200"/></a:lvl1pPr></p:titleStyle><p:bodyStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:bodyStyle><p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>`;
+  const layout = `${X}<p:sldLayout ${NS} type="blank" preserve="1"><p:cSld name="Blank"><p:spTree>${grp}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
+  const rel = (id, type, target) => `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/${type}" Target="${target}"/>`;
+  const rels = list => `${X}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${list.join("")}</Relationships>`;
+  const R = "officeDocument/2006/relationships/";
+  const slideRels = rels([rel("rId1", R + "slideLayout", "../slideLayouts/slideLayout1.xml"), ...media.map(([nm], k) => rel("rId" + (k + 2), R + "image", "../media/" + nm))]);
+  const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+  const files = [
+    ["[Content_Types].xml", `${X}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>${slides.map((x, k) => `<Override PartName="/ppt/slides/slide${k + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`).join("")}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>`],
+    ["_rels/.rels", rels([rel("rId1", R + "officeDocument", "ppt/presentation.xml"), rel("rId2", "package/2006/relationships/metadata/core-properties", "docProps/core.xml"), rel("rId3", R + "extended-properties", "docProps/app.xml")])],
+    ["docProps/core.xml", `${X}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xesc(models[0] ? models[0].title : "Forecast")}</dc:title><dc:creator>45th Weather Squadron</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`],
+    ["docProps/app.xml", `${X}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>ER Weather Tools</Application><Slides>${slides.length}</Slides></Properties>`],
+    ["ppt/presentation.xml", `${X}<p:presentation ${NS} saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>${slides.map((x, k) => `<p:sldId id="${256 + k}" r:id="rId${k + 3}"/>`).join("")}</p:sldIdLst><p:sldSz cx="${SW}" cy="${SH}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`],
+    ["ppt/_rels/presentation.xml.rels", rels([rel("rId1", R + "slideMaster", "slideMasters/slideMaster1.xml"), rel("rId2", R + "theme", "theme/theme1.xml"), ...slides.map((x, k) => rel("rId" + (k + 3), R + "slide", `slides/slide${k + 1}.xml`))])],
+    ["ppt/slideMasters/slideMaster1.xml", master],
+    ["ppt/slideMasters/_rels/slideMaster1.xml.rels", rels([rel("rId1", R + "slideLayout", "../slideLayouts/slideLayout1.xml"), rel("rId2", R + "theme", "../theme/theme1.xml")])],
+    ["ppt/slideLayouts/slideLayout1.xml", layout],
+    ["ppt/slideLayouts/_rels/slideLayout1.xml.rels", rels([rel("rId1", R + "slideMaster", "../slideMasters/slideMaster1.xml")])],
+    ["ppt/theme/theme1.xml", theme],
+    ...media.map(([nm, b]) => ["ppt/media/" + nm, b]),
+    ...slides.flatMap((x, k) => [[`ppt/slides/slide${k + 1}.xml`, x], [`ppt/slides/_rels/slide${k + 1}.xml.rels`, slideRels]]),
+  ];
+  return new Blob([zip(files)], { type:"application/vnd.openxmlformats-officedocument.presentationml.presentation" });
+}
 
 /* ============================================================
    Leadership quick look: one page built from the official forecast
@@ -3824,7 +4193,7 @@ function toast(msg){ const t = $("toast"); t.textContent = msg; t.classList.add(
 function recomputeAgg(){ for (const s of SITES) if (S.G[s.id]){ S.agg[s.id] = aggregate(S.G[s.id], prefs); if (HOOKS.agg) HOOKS.agg(s.id, S.agg[s.id], S.G[s.id]); } }
 let renderT = null;
 function scheduleRender(){ if (renderT) return; renderT = setTimeout(() => { renderT = null; recomputeAgg(); renderAll(); renderSources(); }, 120); }
-const rowsNow = () => LMEF && HOOKS.rows ? HOOKS.rows() : EXPO ? buildRowsRange(prefs.exp.start, prefs.exp.end, prefs.exp.hourly === "all" ? Infinity : +prefs.exp.hourly) : buildRows(Date.now());
+const rowsNow = () => LMEF && HOOKS.rows ? HOOKS.rows() : EXPO ? buildRowsRange(prefs.exp.start, prefs.exp.end, expSteps(prefs.exp)) : buildRows(Date.now());
 /* keep every source's members so a new range or new wind heights can be applied without refetching */
 function addSrc(sid, d, members, extra){ (S.raw[sid] = S.raw[sid] || []).push([d, members, extra]); S.G[sid].addSource(d, members, extra); }
 function rebuildGuidance(){

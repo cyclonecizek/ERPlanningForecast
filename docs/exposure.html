@@ -311,6 +311,13 @@ dialog.wide{ width:min(1180px,96vw); }
 .brchk{ display:grid; grid-template-columns:1fr 1fr; gap:3px 10px; }
 .brside .brchk label,.brside .brone{ display:flex; gap:6px; align-items:center; font:13px/1.25 var(--font); color:var(--ink); cursor:pointer; }
 .brone{ margin-top:6px; }
+.steps{ display:inline-flex; flex-wrap:wrap; gap:6px 10px; align-items:center; }
+.steps .stl{ font-weight:600; }
+.steps .stp{ display:inline-flex; gap:6px; align-items:center; }
+.steps input{ width:64px; }
+.steps .x{ border:0; background:transparent; font-size:17px; line-height:1; color:var(--ink-3); cursor:pointer; padding:0 2px; }
+.steps .x:hover{ color:var(--warn); }
+.clogorow img{ height:30px; width:auto; max-width:140px; object-fit:contain; border:1px solid var(--rule-2); border-radius:6px; padding:2px 4px; background:#fff; }
 .lnk{ border:0; background:none; color:var(--accent); cursor:pointer; font-size:12px; padding:0; }
 .brprev{ background:#fff; color:#13202E; border:1px solid var(--rule); border-radius:10px; padding:18px 20px; max-height:68vh; overflow:auto; font:14px/1.4 "Segoe UI", Arial, sans-serif; }
 @media (max-width:900px){ .brgrid{ grid-template-columns:1fr; } }
@@ -448,8 +455,18 @@ document.addEventListener("DOMContentLoaded", function(){
       <span class="tplsave"><input id="tplName" placeholder="Template name" maxlength="60" autocomplete="off" aria-label="Template name"><button class="btn" type="button" id="tplSave">Save current as template</button></span>
       <button class="btn ghost" type="button" id="tplDel">Delete</button>
       <span class="sp"></span>
-      <button class="btn ghost" type="button" id="tplExport" title="Download your templates to share with other forecasters">Export</button>
+      <button class="btn ghost" type="button" id="tplCsv" title="The current point, window, rows and constraints as a CSV (name it in the box first)">Save as CSV</button>
+      <span class="btn ghost fileb" title="Load a constraint template CSV (it is also saved as a template)">Upload CSV<input type="file" id="tplCsvIn" accept=".csv,text/csv" aria-label="Upload a constraint template CSV"></span>
+      <button class="btn ghost" type="button" id="tplExport" title="Download all your templates to share with other forecasters">Export all</button>
       <span class="btn ghost fileb">Import<input type="file" id="tplImport" accept=".json,application/json" aria-label="Import templates"></span>
+    </div>
+    <div class="esrow tplrow clogorow">
+      <strong>Customer logo</strong>
+      <label class="tplsel"><select id="clogoSel" aria-label="Customer logo on the products"><option value="">None</option></select></label>
+      <img id="clogoPrev" alt="" hidden>
+      <span class="btn ghost fileb">Add logo<input type="file" id="clogoFile" accept="image/png,image/jpeg,image/svg+xml,image/gif,image/webp" aria-label="Add a customer logo"></span>
+      <button class="btn ghost" type="button" id="clogoDel" hidden>Remove</button>
+      <span class="sp"></span><span class="mut">Printed beside the 45 WS logo on the HTML, PDF and PowerPoint. Kept on this computer only</span>
     </div>
     <div class="esrow tplrow schrow">
       <strong>Official schedule</strong>
@@ -467,8 +484,10 @@ document.addEventListener("DOMContentLoaded", function(){
       <label>End <input type="datetime-local" id="expEnd"></label>
       <span class="tzn" id="expTz"></span>
       <span class="seg" id="expQuick" role="group" aria-label="Quick range"><button type="button" data-q="12">12 h</button><button type="button" data-q="24">24 h</button><button type="button" data-q="48">48 h</button><button type="button" data-q="72">3 days</button><button type="button" data-q="168">7 days</button></span>
-      <label>Hourly for the first <select id="expHourly"><option value="6">6 h</option><option value="12">12 h</option><option value="24">24 h</option><option value="36">36 h</option><option value="48">48 h</option><option value="72">72 h</option><option value="all">whole window</option></select>, then 3-hourly</label>
       <span class="mut" id="expLen"></span>
+    </div>
+    <div class="esrow">
+      <span class="steps" id="expSteps" role="group" aria-label="Row lengths"></span>
     </div>
     <div class="esrow" id="expCustom" hidden>
       <strong>Custom point</strong>
@@ -568,13 +587,15 @@ document.addEventListener("DOMContentLoaded", function(){
 <dialog id="pubDlg">
   <form method="dialog" class="dlg" id="pubForm">
     <h2>Save and publish</h2>
-    <p class="sub">Downloads the official forecast. Points you haven't edited go out as guidance. The PDF and HTML show the table with time across, one page per few days.</p>
+    <p class="sub">Downloads the official forecast. Points you haven't edited go out as guidance. The PDF and PowerPoint follow the table's layout (<span id="pubOrient">time across</span>); the HTML opens that way too.</p>
     <fieldset><legend>Forecast points</legend><div class="opts" id="pubSites"></div></fieldset>
     <fieldset><legend>Files</legend><div class="opts">
       <label><input type="checkbox" id="fmtX" checked> Excel workbook</label>
       <label><input type="checkbox" id="fmtC" checked> CSV</label>
       <label><input type="checkbox" id="fmtP" checked> PDF</label>
       <label><input type="checkbox" id="fmtH" checked> HTML page</label>
+      <label><input type="checkbox" id="fmtPD"> PDF, one page per day</label>
+      <label><input type="checkbox" id="fmtPP"> PowerPoint, one slide per day</label>
     </div></fieldset>
     <fieldset><legend>Forecaster</legend><input type="text" id="pubInit" maxlength="5" placeholder="Init" required></fieldset>
     <div class="qc" id="qc"></div>
@@ -583,10 +604,10 @@ document.addEventListener("DOMContentLoaded", function(){
 </dialog>
 <div class="toast" id="toast"></div>
 <script>window.PAGE = "exposure";</script>
-<script src="guidance.js?v=baf30cc0a6"></script>
+<script src="guidance.js?v=e662c47a29"></script>
 <script src="basemap.js?v=7b27564e42"></script>
 <script src="pointmap.js?v=e5d23f117a"></script>
 <script src="convgust.js?v=3e8fa19e16"></script>
-<script src="planning-app.js?v=6ec04e17bb"></script>
+<script src="planning-app.js?v=3065ff2328"></script>
 </body>
 </html>

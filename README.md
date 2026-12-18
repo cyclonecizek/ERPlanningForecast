@@ -357,7 +357,7 @@ page. Pick LC-39A, LC-39B, SLC-41, SLC-40, SLC-37, LC-36, the SLF, XMR or a cust
 longitude as decimals or degrees and minutes, such as `28 33.6N` / `80 34.6W`, or press **Pick on map** (at the end of the
 location row, or next to the latitude and longitude) and click the point; the map works offline and shows the fixed points for reference; the burn page has the same
 map); set the
-valid window, how many hours stay hourly before switching to 3-hour blocks, and any number of
+valid window, the row lengths (below), and any number of
 constraints:
 * wind: height (ft), sustained or peak, at-or-above or above a speed in kt, mph, m/s or km/h,
 * temperature: above or below a value in °F or °C.
@@ -371,6 +371,32 @@ planning page. Publishing writes Excel, CSV, PDF and HTML named after the operat
 and window length) as a named template, then load it for the next one: the start time stays as set
 and the end moves to match the template's window length. Templates are kept in the browser, travel
 with a workspace file in the offline copy, and Export / Import shares them as a JSON file.
+
+**Rows.** The **Rows** line sets the row length in steps: hourly, 3-hourly or 6-hourly, each for a number of
+hours, with the last step running to the end of the window (for example hourly for 24 h, 3-hourly for the next
+48 h, then 6-hourly). **+ step** adds one, × removes one, and the presets cover the usual choices, including
+"No hourly rows" (3- or 6-hourly from the start). 3 and 6-hour blocks start on local hours that divide by 3 or 6,
+so a step runs on at its own length until the next one can start. With no hourly step, the 1 hr rain and
+lightning rows are left off the products.
+
+**Constraint template CSV.** **Save as CSV** downloads the current setup (named in the template box) with one
+row per constraint: `template, operation, point, lat, lon, window_hours, rows, customer_logo, constraint, kind,
+height_ft, operator, value, unit` (`rows` like `1h:24 3h:48 6h:end`; `constraint` is wind, temp, rain or hail;
+`kind` peak/sust for wind, rate/total for rain). **Upload CSV** loads a file (several templates can share one file:
+rows with the same template name belong together), saves each as a template and loads the first. Lines with an
+unknown constraint or no value are skipped and named.
+
+**Customer logo.** **Add logo** takes a PNG, JPG or SVG (it is scaled to at most 900 x 300 px) and keeps it in this
+browser under the file's name (rename the file first to change it). The chosen logo prints top right on the HTML,
+PDF and PowerPoint, with the 45 WS logo top left. Templates remember the logo by name. No logos ship with the
+suite: add the customer's own artwork (SpaceX, NASA, ULA and so on) on each computer, or share it through a
+workspace file.
+
+**Products follow the table layout.** With **Time down** selected, the PDF and PowerPoint put time down the page
+(a row per time, a column per parameter, each day named on the left) and the HTML opens that way; with
+**Time across** they keep the usual layout. Two extra files in Save and publish: **PDF, one page per day** and
+**PowerPoint, one slide per day** (16:9, editable table, both logos), each day titled on its page. The planning
+forecast's own PDF keeps time across.
 
 ## Leadership quick look
 The **Leadership brief** button on the planning page builds a one-page summary from the official
