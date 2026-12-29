@@ -414,9 +414,9 @@ workspace file.
 
 **Temperature ranges and period lengths.** In a block of more than an hour the products show the temperature as a
 range, the guidance's lowest to highest in the block, moved by any edit to the row (for example 72–78).
-**Temperature as a range** in Save and publish (on by default) switches this off to show one number (the warmest
-in a daytime block, the coolest overnight), as before.
-**Show period lengths** in Save and publish (off by default) controls the rest: off, the times have no "3 h"
+Both switches sit on the **Display** line of the setup panel and apply to the table on the page and to every product.
+**Temperature as a range** (on by default) switches the range off to show one number (the warmest in a daytime
+block, the coolest overnight), as before. **Show period lengths** (off by default) controls the rest: off, the times have no "3 h"
 labels and rain and lightning each get one "Chance in the period" row for the row's own hours; on, the labels
 and the separate 1, 3 and 6 hr rows come back.
 

@@ -798,6 +798,8 @@ function waveRange(p, v, sid, i){
   const c = Math.round(v), L = Math.max(0, Math.min(Math.round(lo), c)), Hh = Math.max(Math.round(hi), c);
   return { lo:L, hi:Hh, text: L === Hh ? String(L) : `${L}–${Hh}` };
 }
+/* a table cell's text: on the exposure page, blocks can show the temperature as a range */
+function cellText(p, v, sid, i){ return (p.k === "t" && PAGE === "exposure" && OF && OF.o && tempRangeText(OF.o, i, S.rows[i])) || fmt(p, v, sid, i); }
 function fmt(p, v, sid, i){
   if (v === undefined) return "";
   if (v == null) return "";
@@ -861,6 +863,8 @@ function renderExpSetup(){
   $("expTz").textContent = zulu() ? "UTC" : tzAbbr(e.start);
   if ($("expHourly")) $("expHourly").value = String(e.hourly);
   if ($("expSteps") && !$("expSteps").contains(el)) renderStepsEd();
+  if ($("optTR")) $("optTR").checked = tempRangeOn();
+  if ($("optLen")) $("optLen").checked = !!(prefs.fmt && prefs.fmt.len);
   const n = Math.round((e.end - e.start)/H);
   $("expLen").textContent = `${n} h window${S.rows ? `, ${S.rows.length} rows` : ""}`;
   $("expCustom").hidden = prefs.site !== "custom";
@@ -1528,6 +1532,9 @@ function bindExp(){
   $("expStart").onchange = range; $("expEnd").onchange = range;
   if ($("expHourly")) $("expHourly").onchange = e => { prefs.exp.hourly = e.target.value === "all" ? "all" : +e.target.value; delete prefs.exp.steps; expChanged(false); };
   if ($("expSteps")) bindStepsEd();
+  /* display options (the table on the page and every product) */
+  if ($("optTR")) $("optTR").onchange = e => { prefs.fmt = { ...(prefs.fmt || {}), trange: e.target.checked }; savePrefs(); renderAll(); };
+  if ($("optLen")) $("optLen").onchange = e => { prefs.fmt = { ...(prefs.fmt || {}), len: e.target.checked }; savePrefs(); renderAll(); };
   $("expQuick").onclick = ev => { const b = ev.target.closest("[data-q]"); if (!b) return; const st = Math.ceil(Date.now()/H)*H; prefs.exp.start = st; prefs.exp.end = st + (+b.dataset.q)*H; expChanged(false); };
   /* decimal degrees, or degrees and minutes (28 30.5N, 80 36W); S and W are negative */
   const cuCoord = (t, lonQ) => { t = String(t || "").trim().toUpperCase(); if (!t) return NaN; const neg = /[SW]/.test(t) || t.startsWith("-");
@@ -1854,7 +1861,7 @@ function renderTable(){
     let cls = (ds ? "dstart " : "") + (bs ? "sect " : "") + (S.hoverRow === i ? "hov" : "");
     h += `<tr data-r="${i}" class="${cls}">`;
     if (ds){ const L = dayLabel(r.a, z); const today = dayKey(r.a, z) === dayKey(Date.now(), z) ? "Today" : (dayKey(r.a, z) === dayKey(Date.now() + 24*H, z) ? "Tomorrow" : L.wd); h += `<td class="stick day" rowspan="${dayRuns[dk]}"><b>${today}</b>${today === L.wd ? "" : L.wd + "<br>"}${L.dt}</td>`; }
-    h += `<td class="stick2 tm">${rowTime(r)}${r.len > 1 ? `<small>${r.len} h</small>` : ""}</td>`;
+    h += `<td class="stick2 tm">${rowTime(r)}${r.len > 1 && showLen() ? `<small>${r.len} h</small>` : ""}</td>`;
     lastG = null;
     for (const p of shownParams()){
       const gs = p.g !== lastG; lastG = p.g;
@@ -1863,7 +1870,7 @@ function renderTable(){
       const bad = QC.bad[p.k] && QC.bad[p.k][i];
       const cur = S.cur && S.cur.i === i && S.cur.k === p.k;
       const c = `c ${p.kind === "sev" ? "sev" : ""} ${gs ? "gstart" : ""} ${na ? "na" : ""} ${edd ? "ed" : ""} ${edd && linkedFlag(s.id, p.k, S.rows[i].key) ? "lk" : ""} ${!edd && OF.pc && OF.pc[p.k] && OF.pc[p.k][i] !== undefined ? "pf" : ""} ${!edd && OF.pc && OF.pc.__flags && OF.pc.__flags[p.k] && OF.pc.__flags[p.k][i] != null ? "ng" : ""} ${bad ? "bad" : ""} ${cur ? "cur" : ""}`;
-      h += `<td class="${c}" data-k="${p.k}" data-i="${i}"${sp.s > 1 ? ` rowspan="${sp.s}"` : ""} style="${na ? "" : tint(p, v)}" title="${bad || (nudgeNote(p, i) + cellTitle(p, r, i))}">${na ? "–" : fmt(p, v, s.id, i)}</td>`;
+      h += `<td class="${c}" data-k="${p.k}" data-i="${i}"${sp.s > 1 ? ` rowspan="${sp.s}"` : ""} style="${na ? "" : tint(p, v)}" title="${bad || (nudgeNote(p, i) + cellTitle(p, r, i))}">${na ? "–" : cellText(p, v, s.id, i)}</td>`;
     }
     h += `</tr>`;
   });
@@ -1879,7 +1886,7 @@ function renderTableAcross(){
   let h = `<table class="mx across"><thead><tr class="g"><th class="stick" colspan="2">${tzLabel()}</th>`;
   days.forEach((d, j) => { const L = dayLabel(rows[d.i].a, z); const nm = d.dk === dayKey(Date.now(), z) ? "Today" : (d.dk === dayKey(Date.now() + 24*H, z) ? "Tomorrow" : L.wd); h += `<th colspan="${d.n}" class="dcol">${d.n >= 3 ? `${nm}, ${L.dt}` : L.dt}</th>`; });
   h += `</tr><tr class="c"><th class="stick">Parameter</th><th class="stick2"></th>`;
-  rows.forEach((r, i) => { h += `<th data-i="${i}" class="tcol ${dstart.has(i) ? "dcol" : ""} ${S.hoverRow === i ? "hov" : ""}">${tlab(r)}${r.len > 1 ? `<small>${r.len} h</small>` : ""}</th>`; });
+  rows.forEach((r, i) => { h += `<th data-i="${i}" class="tcol ${dstart.has(i) ? "dcol" : ""} ${S.hoverRow === i ? "hov" : ""}">${tlab(r)}${r.len > 1 && showLen() ? `<small>${r.len} h</small>` : ""}</th>`; });
   h += `</tr></thead><tbody>`;
   const gcount = {}; shownParams().forEach(p => gcount[p.g] = (gcount[p.g] || 0) + 1);
   let lastG = null;
@@ -1894,7 +1901,7 @@ function renderTableAcross(){
       const v = o[p.k][i], na = v === undefined, edd = e[p.k] && e[p.k][r.key] !== undefined;
       const bad = QC.bad[p.k] && QC.bad[p.k][i], cur = S.cur && S.cur.i === i && S.cur.k === p.k;
       const c = `c ${dstart.has(i) ? "dcol" : ""} ${na ? "na" : ""} ${edd ? "ed" : ""} ${edd && linkedFlag(s.id, p.k, S.rows[i].key) ? "lk" : ""} ${!edd && OF.pc && OF.pc[p.k] && OF.pc[p.k][i] !== undefined ? "pf" : ""} ${!edd && OF.pc && OF.pc.__flags && OF.pc.__flags[p.k] && OF.pc.__flags[p.k][i] != null ? "ng" : ""} ${bad ? "bad" : ""} ${cur ? "cur" : ""} ${S.hoverRow === i ? "hov" : ""}`;
-      h += `<td class="${c}${sp.s > 1 ? " span" : ""}" data-k="${p.k}" data-i="${i}"${sp.s > 1 ? ` colspan="${sp.s}"` : ""} style="${na ? "" : tint(p, v)}" title="${bad || (nudgeNote(p, i) + cellTitle(p, r, i))}">${na ? "–" : p.kind === "sev" && v !== "-" ? v : fmt(p, v, s.id, i)}</td>`;
+      h += `<td class="${c}${sp.s > 1 ? " span" : ""}" data-k="${p.k}" data-i="${i}"${sp.s > 1 ? ` colspan="${sp.s}"` : ""} style="${na ? "" : tint(p, v)}" title="${bad || (nudgeNote(p, i) + cellTitle(p, r, i))}">${na ? "–" : p.kind === "sev" && v !== "-" ? v : cellText(p, v, s.id, i)}</td>`;
     });
     h += `</tr>`;
   }
@@ -3124,8 +3131,7 @@ function openPublish(){
   $("fmtX").checked = fm.x; $("fmtC").checked = fm.c; $("fmtP").checked = fm.p; $("fmtH").checked = fm.h;
   if ($("fmtPD")) $("fmtPD").checked = !!fm.pd; if ($("fmtPP")) $("fmtPP").checked = !!fm.pp;
   if ($("fmtDayOrient")) $("fmtDayOrient").value = fm.dayOrient === "across" ? "across" : "down";
-  if ($("fmtLen")) $("fmtLen").checked = !!fm.len;
-  if ($("fmtTR")) $("fmtTR").checked = fm.trange !== false;
+
   if ($("pubOrient")) $("pubOrient").textContent = prefs.orient === "down" ? "time down" : "time across";
   const qcRefresh = () => {
     const ids = [...$("pubSites").querySelectorAll("input:checked")].map(x => x.value);
@@ -3350,8 +3356,6 @@ function planningPublicMeta(list, issued, by){
     headline: bits.join(" · "), summary:{ tmax: hi, tmin: lo, pop: Math.round(pp), ltg: Math.round(lt), sev: sev || null }, preview: planningPreview(list, issued) };
 }
 async function doPublish(){
-  if ($("fmtLen")){ prefs.fmt = { ...(prefs.fmt || {}), len: $("fmtLen").checked }; }
-  if ($("fmtTR")){ prefs.fmt = { ...(prefs.fmt || {}), trange: $("fmtTR").checked }; }
   const logo = await loadLogo(), clogo = await custLogoImg();
   const ids = [...$("pubSites").querySelectorAll("input:checked")].map(x => x.value);
   const by = ($("pubInit").value || "").trim().toUpperCase() || "WX";
@@ -3395,7 +3399,7 @@ async function doPublish(){
       archiveOfficial({ type:"planning", title:"Daily Planning Forecast", subtitle: list.map(([st]) => st.name).join(", "), issued, forecaster: by || "" },
         { csv: csvFor(list, issued, by, false), for: rec }); } } catch (e) { /* storage full */ }
   }
-  prefs.fmt = { x:$("fmtX").checked, c:$("fmtC").checked, p:wantP, h:wantH, pd:wantPD, pp:wantPP, len: !!($("fmtLen") && $("fmtLen").checked), trange: $("fmtTR") ? $("fmtTR").checked : true, dayOrient: $("fmtDayOrient") ? $("fmtDayOrient").value : "down" }; savePrefs();
+  prefs.fmt = { x:$("fmtX").checked, c:$("fmtC").checked, p:wantP, h:wantH, pd:wantPD, pp:wantPP, len: !!(prefs.fmt && prefs.fmt.len), trange: tempRangeOn(), dayOrient: $("fmtDayOrient") ? $("fmtDayOrient").value : "down" }; savePrefs();
   ids.forEach(id => published[id] = { t: issued, by }); store.set(LS.pub, published);
   renderStatus();
   toast(`Published ${hhmm(issued, zulu())}${zulu() ? "Z" : ""}, ${nfiles} file${nfiles === 1 ? "" : "s"} downloaded`);

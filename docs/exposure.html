@@ -489,6 +489,12 @@ document.addEventListener("DOMContentLoaded", function(){
     <div class="esrow">
       <span class="steps" id="expSteps" role="group" aria-label="Row lengths"></span>
     </div>
+    <div class="esrow dispopts">
+      <strong>Display</strong>
+      <label title="Blocks longer than an hour show the temperature from low to high (e.g. 72–78); off, one number (the warmest in a daytime block, the coolest overnight)"><input type="checkbox" id="optTR" checked> Temperature as a range</label>
+      <label title="Off: no 3 h / 6 h labels under the times, and the products give one rain and one lightning chance for each period. On: the labels and the separate 1, 3 and 6 hr chance rows"><input type="checkbox" id="optLen"> Show period lengths</label>
+      <span class="mut">On this table and on every product (PDF, HTML, PowerPoint)</span>
+    </div>
     <div class="esrow" id="expCustom" hidden>
       <strong>Custom point</strong>
       <label>Name <input id="cuName" maxlength="24" autocomplete="off"></label>
@@ -596,8 +602,6 @@ document.addEventListener("DOMContentLoaded", function(){
       <label><input type="checkbox" id="fmtH" checked> HTML page</label>
       <label><input type="checkbox" id="fmtPD"> PDF, one page per day</label>
       <label><input type="checkbox" id="fmtPP"> PowerPoint, one slide per day</label>
-      <label title="On: blocks longer than an hour show the temperature as a range, low to high (e.g. 72–78). Off: one number (the warmest in a daytime block, the coolest overnight)"><input type="checkbox" id="fmtTR" checked> Temperature as a range</label>
-      <label title="Off: no 3 h / 6 h labels under the times and one chance row for each period. On: the labels and the separate 1, 3 and 6 hr chance rows"><input type="checkbox" id="fmtLen"> Show period lengths</label>
       <label>By-day layout <select id="fmtDayOrient" aria-label="Layout of the by-day PDF and PowerPoint"><option value="down">Time down</option><option value="across">Time across</option></select></label>
     </div></fieldset>
     <fieldset><legend>Forecaster</legend><input type="text" id="pubInit" maxlength="5" placeholder="Init" required></fieldset>
@@ -611,6 +615,6 @@ document.addEventListener("DOMContentLoaded", function(){
 <script src="basemap.js?v=7b27564e42"></script>
 <script src="pointmap.js?v=e5d23f117a"></script>
 <script src="convgust.js?v=3e8fa19e16"></script>
-<script src="planning-app.js?v=60a4948541"></script>
+<script src="planning-app.js?v=22a0630afa"></script>
 </body>
 </html>
