@@ -155,6 +155,22 @@ function setFireRx(params){
     return 1;
   };
 }
+/* a temperature constraint's height in ft (0 = the 2 m level) */
+const tempHt = c => { const h = Math.round(+c.h || 0); return h > 7 ? Math.min(3000, h) : 0; };
+/* lightning within r nm from a chance taken as "within about 10 nm": P(r) = 1 - (1 - P10)^(r/10). The exponent
+   grows with the radius rather than the area because storms cluster: a ring twice as wide doesn't hold
+   independent chances. An approximation for planning; the row can be edited like any other. */
+const LTG_R0 = 10;
+function ltgRadius(p10, r){ if (p10 == null) return null; const q = Math.max(0, Math.min(1, p10/100)); return 100*(1 - Math.pow(1 - q, r/LTG_R0)); }
+/* the chance in a row's own period (1, 3 or 6 h), or the window that covers it ("pp" or "lt") */
+function rowChance(src, r, i, ev){
+  const ks = [1, 3, 6].map(n => ev + n);
+  if ([1, 3, 6].includes(r.len)){ const v = src[ev + r.len] && src[ev + r.len][i]; if (v != null) return +v; }
+  const pick = r.len >= 6 ? [ks[2], ks[1], ks[0]] : r.len >= 3 ? [ks[1], ks[2], ks[0]] : ks;
+  for (const k of pick){ const v = src[k] && src[k][i]; if (v != null) return +v; }
+  for (const k of ks){ const a = src[k]; if (!a) continue; for (let j = i; j >= 0 && j > i - 6; j--){ if (a[j] != null){ const c = probCell(S.rows[j], +k.slice(2)); if (c && c.B > r.a) return +a[j]; break; } } }
+  return null;
+}
 function constraintParams(exp){
   if (BURN) return rxParams(exp);
   return (exp.constraints || []).map(c => {
@@ -173,9 +189,16 @@ function constraintParams(exp){
       /* SPC hail probability at the point (chance of 1 in+ hail within 25 mi), flagged at the threshold */
       return { k:"hailp", g:"Constraint probability (%)", l:`Hail ≥${fmtNum(+c.v)}%`, s:"SPC", chip:"Hail (SPC)", kind:"num", thr:[+c.v], title:`SPC hail probability, flagged at ${fmtNum(+c.v)}% or more (Days 1-2)`, csv:"spc_hail_pct", cons:c };
     }
-    const f = c.unit === "C" ? (+c.v)*9/5 + 32 : +c.v, below = c.op === "<" || c.op === "<=";
-    return { k:"x" + c.id, g:"Constraint probability (%)", l:`${below ? "<" : ">"}${fmtNum(+c.v)}°${c.unit}`, s:"temp", chip:`Temp ${below ? "<" : ">"}${fmtNum(+c.v)}°${c.unit}`, kind:"prob", ex: below ? "tmin" : "tmax", dep:["t"], op: below ? "<" : ">", v:f,
-      title:`Temperature ${below ? "below" : "above"} ${fmtNum(+c.v)}°${c.unit}`, csv:`p_temp_${below ? "lt" : "gt"}${fmtNum(+c.v)}${c.unit}_pct`, cons:c };
+    if (c.type === "ltg"){
+      /* lightning within a radius of the point: the row's lightning chance (taken as the chance within about
+         10 nm, like SPC's "within 12 miles"), scaled to the radius (ltgRadius) */
+      const r = Math.max(1, Math.min(100, +c.v || 10));
+      return { k:"x" + c.id, g:"Constraint probability (%)", l:`≤${fmtNum(r)} nm`, s:"lightning", chip:`Lightning within ${fmtNum(r)} nm`, kind:"prob", ltgR:r, dep:[],
+        title:`Lightning within ${fmtNum(r)} nm of the point`, csv:`p_ltg_within${fmtNum(r)}nm_pct`, cons:c };
+    }
+    const f = c.unit === "C" ? (+c.v)*9/5 + 32 : +c.v, below = c.op === "<" || c.op === "<=", ht = tempHt(c);
+    return { k:"x" + c.id, g:"Constraint probability (%)", l:`${below ? "<" : ">"}${fmtNum(+c.v)}°${c.unit}`, s: ht ? `temp ${ht} ft` : "temp", chip:`Temp${ht ? ` ${ht} ft` : ""} ${below ? "<" : ">"}${fmtNum(+c.v)}°${c.unit}`, kind:"prob", ex: (below ? "tmin" : "tmax") + (ht || ""), dep:["t"], op: below ? "<" : ">", v:f, tft: ht || null,
+      title:`Temperature${ht ? ` at ${ht} ft` : ""} ${below ? "below" : "above"} ${fmtNum(+c.v)}°${c.unit}`, csv:`p_temp${ht ? ht + "ft" : ""}_${below ? "lt" : "gt"}${fmtNum(+c.v)}${c.unit}_pct`, cons:c };
   });
 }
 /* the personal page: 10 m winds, gust chances, humidity, and waves when asked */
@@ -243,6 +266,7 @@ function applyExposureConfig(exp){
   const cons = constraintParams(exp);
   const hs = [...new Set(cons.filter(p => p.ft).map(p => p.ft))].sort((a, b) => a - b); if (!hs.length) hs.push(54);
   HEIGHTS.splice(0, HEIGHTS.length, ...hs);
+  THEIGHTS.splice(0, THEIGHTS.length, ...new Set(cons.filter(p => p.tft).map(p => p.tft)));
   const base = k => ({ ...PLANNING_PARAMS.find(p => p.k === k) });
   const winds = hs.flatMap(ft => {
     const thr = cons.filter(p => p.ft === ft).map(p => Math.round(p.thrKt));
@@ -682,12 +706,23 @@ function officialFor(sid, fast){
     /* while dragging: keep the exceedance probabilities from the last full pass */
     for (const p of PARAMS.filter(p => p.k.startsWith("x"))){ o[p.k] = OF.o[p.k] || []; gx[p.k] = OF.g[p.k] || []; src[p.k] = OF.xsrc[p.k] || {}; }
     const outF = { o, g: Object.assign(g, gx), xsrc: src, fits, site:sid, pc };
+    expoExtras(outF, sid, rows);
     if (convOn()) outF.conv = applyConv(o, null, rows, ed, false);
     if (HOOKS.official) HOOKS.official(outF, ed, rows);
     return outF;
   }
   for (const p of PARAMS.filter(p => p.k.startsWith("x"))){
     o[p.k] = []; gx[p.k] = []; src[p.k] = {};
+    if (p.ltgR){
+      /* lightning within a radius: the row's lightning chance (edits included), scaled to the radius */
+      rows.forEach((r, i) => {
+        const gv = ltgRadius(rowChance(g, r, i, "lt"), p.ltgR), x = ed(p.k, r);
+        gx[p.k][i] = gv == null ? null : probRound(Math.min(prefs.clamp ? 99 : 100, gv));
+        const ov = ltgRadius(rowChance(o, r, i, "lt"), p.ltgR);
+        o[p.k][i] = x !== undefined ? x : ov == null ? null : probRound(Math.min(prefs.clamp ? 99 : 100, ov));
+      });
+      continue;
+    }
     rows.forEach((r, i) => {
       let delta = 0;
       if (prefs.link && G && g.t && p.dep){
@@ -710,11 +745,29 @@ function officialFor(sid, fast){
     rows.forEach((r, i) => { if (ed("xall", r) !== undefined || o.xall[i] == null) return; const lo = Math.min(...crit.map(p => o[p.k][i]).filter(v => v != null)); if (isFinite(lo)) o.xall[i] = Math.min(o.xall[i], lo); });
   }
   const out = { o, g: Object.assign(g, gx), xsrc: src, fits, site:sid, pc };
+  expoExtras(out, sid, rows);
   if (convOn()) out.conv = applyConv(o, out.g, rows, ed, true);
   if (HOOKS.official) HOOKS.official(out, ed, rows);
   return out;
 }
 
+/* exposure products: the chance in each row's own period (ppR, ltR) and the temperature range in a block
+   (tlo-thi: the guidance's lowest and highest in the row, moved by the forecaster's edit to the row) */
+function expoExtras(out, sid, rows){
+  if (PAGE !== "exposure") return;
+  const { o, g } = out, val = (S.agg[sid] || {}).val || {};
+  for (const [k, ev] of [["ppR", "pp"], ["ltR", "lt"]]){
+    o[k] = rows.map((r, i) => { const v = rowChance(o, r, i, ev); return v == null ? null : probRound(v); });
+    g[k] = rows.map((r, i) => { const v = rowChance(g, r, i, ev); return v == null ? null : probRound(v); });
+  }
+  o.tlo = []; o.thi = [];
+  rows.forEach((r, i) => {
+    const t = o.t && o.t[i]; if (t == null){ o.tlo[i] = o.thi[i] = null; return; }
+    const lo = val.tmin && val.tmin[i], hi = val.tmax && val.tmax[i], gt = g.t && g.t[i];
+    const d = gt != null ? t - gt : 0;
+    o.tlo[i] = lo == null ? t : Math.min(t, lo + d); o.thi[i] = hi == null ? t : Math.max(t, hi + d);
+  });
+}
 /* QC: impossible or inconsistent combinations */
 function qcIssues(sid, OF){
   const { o } = OF, out = [], bad = {};
@@ -829,8 +882,11 @@ function renderExpSetup(){
     ? `<div class="con" data-id="${c.id}"><span class="ct">Hail (SPC)</span><span class="mut">flag at</span><input data-f="v" type="number" min="5" max="60" step="5" value="${c.v}"><span class="mut">% chance within 25 mi</span><button type="button" class="x" data-del="${c.id}" aria-label="Remove constraint">×</button></div>`
     : c.type === "wind"
     ? `<div class="con" data-id="${c.id}"><span class="ct">Wind</span><label><input data-f="h" type="number" min="5" max="600" step="1" value="${c.h}"> ft</label>${sel("kind", [["peak","Peak"],["sust","Sustained"]], c.kind)}${sel("op", [[">=","≥"],[">",">"]], c.op)}<input data-f="v" type="number" min="0" step="1" value="${c.v}">${sel("unit", Object.keys(WIND_UNITS).map(u => [u, u]), c.unit)}<button type="button" class="x" data-del="${c.id}" aria-label="Remove constraint">×</button></div>`
-    : `<div class="con" data-id="${c.id}"><span class="ct">Temperature</span>${sel("op", [["<","Below"],[">","Above"]], c.op)}<input data-f="v" type="number" step="1" value="${c.v}">${sel("unit", [["F","°F"],["C","°C"]], c.unit)}<button type="button" class="x" data-del="${c.id}" aria-label="Remove constraint">×</button></div>`).join("")
-    : `<p class="mut">No constraints yet. Add a wind, temperature or rain constraint, or the SPC hail chance, to get it in the forecast.</p>`;
+    : c.type === "ltg"
+    ? `<div class="con" data-id="${c.id}"><span class="ct">Lightning</span><span class="mut">within</span><input data-f="v" type="number" min="1" max="100" step="1" value="${c.v}" list="ltgRadii" aria-label="Radius in nautical miles"><span class="mut">nm of the point</span><button type="button" class="x" data-del="${c.id}" aria-label="Remove constraint">×</button></div>`
+    : `<div class="con" data-id="${c.id}"><span class="ct">Temperature</span><label><input data-f="h" type="number" min="0" max="3000" step="1" value="${tempHt(c) || ""}" placeholder="2 m" title="Height above ground in ft; leave blank for the usual 2 m temperature"> ft</label>${sel("op", [["<","Below"],[">","Above"]], c.op)}<input data-f="v" type="number" step="1" value="${c.v}">${sel("unit", [["F","°F"],["C","°C"]], c.unit)}<button type="button" class="x" data-del="${c.id}" aria-label="Remove constraint">×</button></div>`).join("")
+      + `<datalist id="ltgRadii"><option value="5"><option value="10"><option value="20"><option value="30"><option value="50"></datalist>`
+    : `<p class="mut">No constraints yet. Add a wind, temperature, rain or lightning constraint, or the SPC hail chance, to get it in the forecast.</p>`;
 }
 let expT = null;
 function expChanged(full){
@@ -1010,7 +1066,27 @@ function renderTpls(sel){
 function tplFromCurrent(name){
   const e = prefs.exp, s = SITES.find(x => x.id === prefs.site);
   return { id:"t" + Date.now().toString(36), name, op:e.op || name, site:prefs.site, custom: s && s.custom ? { ...e.custom } : null,
-    constraints: e.constraints.map(c => { const { id, ...rest } = c; return rest; }), hourly:e.hourly, steps: expSteps(e), clogo: (custLogo() || {}).name || "", hours:Math.round((e.end - e.start)/H), saved:Date.now() };
+    constraints: e.constraints.map(c => { const { id, ...rest } = c; return rest; }), hourly:e.hourly, steps: expSteps(e), clogo: (custLogo() || {}).name || "", hours:Math.round((e.end - e.start)/H),
+    /* product settings travel with the template on the exposure page */
+    ...(PAGE === "exposure" ? { layout: { orient: prefs.orient === "down" ? "down" : "across", fmt: { ...(prefs.fmt || {}) }, conv: prefs.conv ? { ...prefs.conv } : null } } : {}),
+    saved:Date.now() };
+}
+/* templates with their customer logo inside, for a file another computer can open */
+function tplsWithLogos(list){
+  const logos = loadCLogos();
+  return list.map(t => { const L = t.clogo ? logos.find(x => x.name.toLowerCase() === String(t.clogo).toLowerCase()) : null; return L ? { ...t, logo: { name:L.name, data:L.data } } : t; });
+}
+/* keep the logos that came inside a template file (replacing one of the same name) */
+function takeLogos(list){
+  let n = 0; const all = loadCLogos();
+  for (const t of list){
+    const L = t && t.logo; if (!L || !L.name || !/^data:image\/(png|jpeg|gif|webp);base64,/.test(String(L.data || ""))) continue;
+    const i = all.findIndex(x => x.name.toLowerCase() === L.name.toLowerCase()), item = { id: i >= 0 ? all[i].id : "L" + Date.now().toString(36) + n, name:String(L.name).slice(0, 40), data:L.data };
+    if (i >= 0) all[i] = item; else all.push(item); n++;
+  }
+  if (n){ try { localStorage.setItem(CLOGO_KEY, JSON.stringify(all)); } catch (e) { toast("Not enough room in this browser for the logo in that file"); } }
+  list.forEach(t => { if (t) delete t.logo; });
+  return n;
 }
 function applyTpl(t){
   const e = prefs.exp, newId = k => "c" + Date.now().toString(36) + k;
@@ -1020,6 +1096,11 @@ function applyTpl(t){
   if (Array.isArray(t.steps) && t.steps.length) e.steps = t.steps.map(x => [...x]); else delete e.steps;
   if (t.clogo != null && PAGE === "exposure"){ const L = loadCLogos().find(x => x.name.toLowerCase() === String(t.clogo).toLowerCase()); e.clogo = L ? L.id : ""; if (t.clogo && !L) setTimeout(() => toast(`Customer logo "${t.clogo}" isn't saved on this computer: add it under Customer logo`), 1800); renderCLogos(); }
   if (t.hours) e.end = e.start + t.hours*H;
+  if (t.layout && PAGE === "exposure"){
+    if (t.layout.orient) prefs.orient = t.layout.orient === "down" ? "down" : "across";
+    if (t.layout.fmt) prefs.fmt = { ...(prefs.fmt || {}), ...t.layout.fmt };
+    if (t.layout.conv && prefs.conv) prefs.conv = { ...prefs.conv, ...t.layout.conv };
+  }
   let full = false;
   if (t.site === "custom" && t.custom){ const was = JSON.stringify(e.custom); e.custom = { ...t.custom }; full = JSON.stringify(e.custom) !== was; }
   if (t.site) prefs.site = t.site;
@@ -1039,16 +1120,28 @@ function bindTpls(){
   };
   $("tplName").addEventListener("keydown", e => { if (e.key === "Enter") $("tplSave").click(); });
   $("tplDel").onclick = () => { const all = loadTpls(), t = all.find(x => x.id === $("tplSel").value); if (!t){ toast("Pick a template to delete"); return; } if (!confirm(`Delete the template "${t.name}"?`)) return; saveTpls(all.filter(x => x !== t)); renderTpls(); toast("Template deleted"); };
-  $("tplExport").onclick = () => { const all = loadTpls(); if (!all.length){ toast("No templates to export"); return; } download(new Blob([JSON.stringify({ kind:"erwx-exposure-templates", version:1, templates:all }, null, 1)], { type:"application/json" }), `Exposure_Templates_${(prefs.initials || "team").toUpperCase()}.json`); };
-  $("tplImport").onchange = async e => {
-    const f = e.target.files[0]; if (!f) return; e.target.value = "";
-    try {
-      const j = JSON.parse(await f.text()), inc = Array.isArray(j) ? j : j.templates;
-      if (!Array.isArray(inc)) throw new Error("bad");
-      const all = loadTpls(); let n = 0;
-      for (const t of inc){ if (!t || !t.name || !Array.isArray(t.constraints)) continue; const i = all.findIndex(x => x.name.toLowerCase() === t.name.toLowerCase()); const nt = { ...t, id: i >= 0 ? all[i].id : "t" + Date.now().toString(36) + n }; if (i >= 0) all[i] = nt; else all.push(nt); n++; }
-      saveTpls(all); renderTpls(); toast(`Imported ${n} template${n === 1 ? "" : "s"}`);
-    } catch (err) { toast("That isn't a templates file"); }
+  $("tplExport").onclick = () => { const all = loadTpls(); if (!all.length){ toast("No templates to export"); return; } download(new Blob([JSON.stringify({ kind:"erwx-exposure-templates", version:1, templates: tplsWithLogos(all) }, null, 1)], { type:"application/json" }), `Exposure_Templates_${(prefs.initials || "team").toUpperCase()}.json`); };
+  /* the whole setup as one file: point, window, rows, constraints, customer logo and product settings */
+  if ($("tplFile")) $("tplFile").onclick = () => {
+    const name = ($("tplName").value || prefs.exp.op || "Operation").trim(), t = tplFromCurrent(name), safe = name.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") || "Template";
+    download(new Blob([JSON.stringify({ kind:"erwx-exposure-templates", version:1, templates: tplsWithLogos([t]) }, null, 1)], { type:"application/json" }), `Exposure_Template_${safe}.json`);
+  };
+  const importJson = async f => {
+    let j; try { j = JSON.parse(await f.text()); } catch (err) { toast("That isn't a template file"); return; }
+    const inc = (Array.isArray(j) ? j : j.templates || []).filter(t => t && t.name && Array.isArray(t.constraints));
+    if (!inc.length){ toast("That isn't a template file"); return; }
+    const nl = PAGE === "exposure" ? takeLogos(inc) : (inc.forEach(t => delete t.logo), 0);
+    const all = loadTpls(); let n = 0;
+    for (const t of inc){ const i = all.findIndex(x => x.name.toLowerCase() === t.name.toLowerCase()); const nt = { ...t, id: i >= 0 ? all[i].id : "t" + Date.now().toString(36) + n }; if (i >= 0) all[i] = nt; else all.push(nt); n++; }
+    saveTpls(all); renderTpls(); if (nl) renderCLogos();
+    /* one template: load it as well */
+    if (inc.length === 1) applyTpl(inc[0]); else toast(`Imported ${n} templates${nl ? ` and ${nl} logo${nl === 1 ? "" : "s"}` : ""}`);
+  };
+  if ($("tplImport")) $("tplImport").onchange = async e => { const f = e.target.files[0]; e.target.value = ""; if (f) importJson(f); };
+  if ($("tplOpen")) $("tplOpen").onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    if (/\.csv$/i.test(f.name) || /csv/.test(f.type)) return csvImport(f);
+    importJson(f);
   };
 }
 /* ---------- row steps editor (exposure page) ---------- */
@@ -1152,7 +1245,7 @@ function tplCsvLines(t){
   const point = t.site === "custom" ? (t.custom && t.custom.name) || "Custom point" : s ? s.point : t.site || "";
   const base = [t.name, t.op || t.name, point, t.site === "custom" && t.custom ? t.custom.lat : "", t.site === "custom" && t.custom ? t.custom.lon : "", t.hours || "", stepsCsv(expSteps(t)), t.clogo || ""];
   const cons = (t.constraints || []).length ? t.constraints : [null];
-  return cons.map(c => [...base, ...(c ? [c.type, c.type === "temp" || c.type === "hail" ? "" : c.kind || "", c.type === "wind" ? c.h : "", c.type === "hail" ? "" : c.op, c.v, c.type === "hail" ? "%" : c.unit || ""] : ["", "", "", "", "", ""])].map(csvCell).join(","));
+  return cons.map(c => [...base, ...(c ? [c.type === "ltg" ? "lightning" : c.type, c.type === "temp" || c.type === "hail" || c.type === "ltg" ? "" : c.kind || "", c.type === "wind" ? c.h : c.type === "temp" ? tempHt(c) || "" : "", c.type === "hail" ? "" : c.type === "ltg" ? "within" : c.op, c.v, c.type === "hail" ? "%" : c.type === "ltg" ? "nm" : c.unit || ""] : ["", "", "", "", "", ""])].map(csvCell).join(","));
 }
 function tplCsv(list){ return [TPL_CSV_HEAD.join(","), ...list.flatMap(tplCsvLines)].join("\r\n") + "\r\n"; }
 function parseTplCsv(text){
@@ -1177,7 +1270,8 @@ function parseTplCsv(text){
     const v = parseFloat(col(r, "value")), op = col(r, "operator").replace("≥", ">=").replace("≤", "<=") || ">=", unit = col(r, "unit"), kind = col(r, "kind").toLowerCase();
     if (!isFinite(v)){ bad.push(k + 2); return; }
     if (type === "wind") t.constraints.push({ type, h: Math.round(+col(r, "height_ft")) || 60, kind: /sus/.test(kind) ? "sust" : "peak", op: op === ">" ? ">" : ">=", v, unit: WIND_UNITS[unit] ? unit : "kt" });
-    else if (type === "temp" || type === "temperature") t.constraints.push({ type:"temp", op: ["<", "<=", ">", ">="].includes(op) ? op : ">", v, unit: /^c/i.test(unit) ? "C" : "F" });
+    else if (type === "temp" || type === "temperature") t.constraints.push({ type:"temp", h: Math.round(+col(r, "height_ft")) || "", op: ["<", "<=", ">", ">="].includes(op) ? op : ">", v, unit: /^c/i.test(unit) ? "C" : "F" });
+    else if (type === "lightning" || type === "ltg") t.constraints.push({ type:"ltg", v: Math.max(1, Math.min(100, v)), unit:"nm" });
     else if (type === "rain") t.constraints.push({ type, kind: /tot/.test(kind) ? "total" : "rate", op: op === ">" ? ">" : ">=", v, unit: /mm/i.test(unit) ? "mm" : "in" });
     else if (type === "hail") t.constraints.push({ type, v });
     else bad.push(k + 2);
@@ -1191,8 +1285,10 @@ function bindTplCsv(){
     const t = tplFromCurrent(name), safe = name.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") || "Template";
     download(new Blob([tplCsv([t])], { type:"text/csv" }), `Exposure_Constraints_${safe}.csv`);
   };
-  $("tplCsvIn").onchange = async e => {
-    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  if ($("tplCsvIn")) $("tplCsvIn").onchange = async e => { const f = e.target.files[0]; e.target.value = ""; if (f) csvImport(f); };
+}
+async function csvImport(f){
+  {
     let res; try { res = parseTplCsv(await f.text()); } catch (err) { toast("That isn't a constraint template CSV (download one with Save as CSV to see the columns)"); return; }
     if (!res.list.length){ toast("No templates found in that file"); return; }
     const all = loadTpls(); let n = 0;
@@ -1453,7 +1549,8 @@ function bindExp(){
   $("expCons").onchange = ev => {
     const row = ev.target.closest("[data-id]"), f = ev.target.dataset.f; if (!row || !f) return;
     const c = prefs.exp.constraints.find(x => x.id === row.dataset.id); if (!c) return;
-    c[f] = ev.target.type === "number" ? (ev.target.value === "" && f === "y" ? "" : +ev.target.value) : ev.target.value;
+    c[f] = ev.target.type === "number" ? (ev.target.value === "" && (f === "y" || f === "h") ? "" : +ev.target.value) : ev.target.value;
+    if (c.type === "temp" && f === "h" && tempHt(c) && !S.tprof && !DEMO){ expChanged(true); return; }
     if (BURN && f === "f"){ const d = { rh:[">=",30,25], t:["<=",90,95], s20:["<=",15,18], g20:["<=",20,25], dir:[null,0], tw:[">=",9,5], mixh:[">=",1700,1000], di:[">=",21,13], lvori:["<=",4,6], invh:[">=",1000,500], vpd:[">=",0.6,0.4], vr:[">=",6000,3000], pop:["<=",20,40], kbdi:["<=",400,550] }[c.f]; if (d){ c.op = d[0] || c.op; c.v = d[1]; c.y = d[2] ?? ""; if (c.f === "dir"){ c.v = 0; c.v2 = 90; } if (RXF[c.f].wind) c.unit = c.unit || "mph"; } renderExpSetup(); }
     expChanged(false);
   };
@@ -1476,8 +1573,9 @@ function bindExp(){
   $("addWind").onclick = () => { prefs.exp.constraints.push({ id:newId(), type:"wind", h:60, kind:"peak", op:">=", v:25, unit:"kt" }); expChanged(false); };
   $("addTemp").onclick = () => { prefs.exp.constraints.push({ id:newId(), type:"temp", op:">", v:95, unit:"F" }); expChanged(false); };
   if ($("addRain")) $("addRain").onclick = () => { prefs.exp.constraints.push({ id:newId(), type:"rain", kind:"rate", op:">=", v:0.5, unit:"in" }); expChanged(false); };
+  if ($("addLtg")) $("addLtg").onclick = () => { prefs.exp.constraints.push({ id:newId(), type:"ltg", v:10, unit:"nm" }); expChanged(false); };
   if ($("addHail")) $("addHail").onclick = () => { if (prefs.exp.constraints.some(c => c.type === "hail")){ toast("There's already a hail constraint"); return; } prefs.exp.constraints.push({ id:newId(), type:"hail", v:15 }); expChanged(false); };
-  if (BURN){ ["addRain", "addHail"].forEach(id => { if ($(id)) $(id).hidden = true; }); }
+  if (BURN){ ["addRain", "addHail", "addLtg"].forEach(id => { if ($(id)) $(id).hidden = true; }); }
   bindTpls(); bindTplCsv(); bindCLogos();
   renderSchedExpo();
   $("schUse").onclick = () => useSchedExpo($("schSel").value);
@@ -1708,7 +1806,7 @@ function spanMap(k){
   S.spanCache = S.spanCache || {};
   if (S.spanCache[k]) return S.spanCache[k];
   const p = P[k], rows = S.rows, res = rows.map(() => ({ s:1 }));
-  if (p.win && p.win > 1){
+  if (p && p.win && p.win > 1){
     let start = -1, until = -Infinity, naStart = -1;
     rows.forEach((r, i) => {
       if (start >= 0 && r.a < until){ res[i] = { cov:true }; res[start].s++; naStart = -1; return; }
@@ -3025,6 +3123,9 @@ function openPublish(){
   const fm = prefs.fmt || { x:true, c:true, p:true, h:true };
   $("fmtX").checked = fm.x; $("fmtC").checked = fm.c; $("fmtP").checked = fm.p; $("fmtH").checked = fm.h;
   if ($("fmtPD")) $("fmtPD").checked = !!fm.pd; if ($("fmtPP")) $("fmtPP").checked = !!fm.pp;
+  if ($("fmtDayOrient")) $("fmtDayOrient").value = fm.dayOrient === "across" ? "across" : "down";
+  if ($("fmtLen")) $("fmtLen").checked = !!fm.len;
+  if ($("fmtTR")) $("fmtTR").checked = fm.trange !== false;
   if ($("pubOrient")) $("pubOrient").textContent = prefs.orient === "down" ? "time down" : "time across";
   const qcRefresh = () => {
     const ids = [...$("pubSites").querySelectorAll("input:checked")].map(x => x.value);
@@ -3249,6 +3350,8 @@ function planningPublicMeta(list, issued, by){
     headline: bits.join(" · "), summary:{ tmax: hi, tmin: lo, pop: Math.round(pp), ltg: Math.round(lt), sev: sev || null }, preview: planningPreview(list, issued) };
 }
 async function doPublish(){
+  if ($("fmtLen")){ prefs.fmt = { ...(prefs.fmt || {}), len: $("fmtLen").checked }; }
+  if ($("fmtTR")){ prefs.fmt = { ...(prefs.fmt || {}), trange: $("fmtTR").checked }; }
   const logo = await loadLogo(), clogo = await custLogoImg();
   const ids = [...$("pubSites").querySelectorAll("input:checked")].map(x => x.value);
   const by = ($("pubInit").value || "").trim().toUpperCase() || "WX";
@@ -3268,9 +3371,11 @@ async function doPublish(){
     if (wantH){ setTimeout(() => download(new Blob([interactiveReport(list, issued, by, logo, clogo)], { type:"text/html" }), `${FILE_BASE()}${tag}_${stamp}.html`), 900); nfiles++; }
   }
   if (wantPD || wantPP){
-    const daily = reportModel(list, issued, by, { down, perDay:true });
-    if (wantPD){ setTimeout(() => download(pdfReport(daily, logo, { down, clogo }), `${FILE_BASE()}${tag}_${stamp}_by_day.pdf`), 1100); nfiles++; }
-    if (wantPP){ setTimeout(() => download(pptxReport(daily, logo, { down, clogo }), `${FILE_BASE()}${tag}_${stamp}_by_day.pptx`), 1400); nfiles++; }
+    /* by-day files: time down unless the forecaster picks time across */
+    const dDown = !($("fmtDayOrient") && $("fmtDayOrient").value === "across");
+    const daily = reportModel(list, issued, by, { down: dDown, perDay:true });
+    if (wantPD){ setTimeout(() => download(pdfReport(daily, logo, { down: dDown, clogo }), `${FILE_BASE()}${tag}_${stamp}_by_day.pdf`), 1100); nfiles++; }
+    if (wantPP){ setTimeout(() => download(pptxReport(daily, logo, { down: dDown, clogo }), `${FILE_BASE()}${tag}_${stamp}_by_day.pptx`), 1400); nfiles++; }
   }
   /* a public copy for the products page (planning forecast only) */
   if ($("fmtPub") && $("fmtPub").checked){
@@ -3290,7 +3395,7 @@ async function doPublish(){
       archiveOfficial({ type:"planning", title:"Daily Planning Forecast", subtitle: list.map(([st]) => st.name).join(", "), issued, forecaster: by || "" },
         { csv: csvFor(list, issued, by, false), for: rec }); } } catch (e) { /* storage full */ }
   }
-  prefs.fmt = { x:$("fmtX").checked, c:$("fmtC").checked, p:wantP, h:wantH, pd:wantPD, pp:wantPP }; savePrefs();
+  prefs.fmt = { x:$("fmtX").checked, c:$("fmtC").checked, p:wantP, h:wantH, pd:wantPD, pp:wantPP, len: !!($("fmtLen") && $("fmtLen").checked), trange: $("fmtTR") ? $("fmtTR").checked : true, dayOrient: $("fmtDayOrient") ? $("fmtDayOrient").value : "down" }; savePrefs();
   ids.forEach(id => published[id] = { t: issued, by }); store.set(LS.pub, published);
   renderStatus();
   toast(`Published ${hhmm(issued, zulu())}${zulu() ? "Z" : ""}, ${nfiles} file${nfiles === 1 ? "" : "s"} downloaded`);
@@ -3311,8 +3416,29 @@ function tintRGB(p, v){
 const MAXCOLS = 30, DOWNROWS = 36;
 /* the rows a product shows: switched-on rows that have a value somewhere (with no hourly rows, the 1 hr
    chances are empty everywhere, so they drop out) */
-const productParams = o => { const noHr = PAGE === "exposure" && !expSteps(prefs.exp).some(([l]) => l === 1);
-  return shownParams().filter(p => !(noHr && (p.k === "pp1" || p.k === "lt1")) && (p.kind === "sev" || !o || !o[p.k] || o[p.k].some(v => v !== undefined))); };
+/* exposure products: one rain and one lightning chance row for each row's own period (the time shows
+   whether that's 1, 3 or 6 hours) in place of the 1, 3 and 6 hr rows */
+/* period lengths on the exposure products (Save and publish): shown, the products keep the "3 h" labels and the
+   1, 3 and 6 hr chance rows; hidden (the default), one chance row per period and no length labels */
+const showLen = () => PAGE !== "exposure" || !!(prefs.fmt && prefs.fmt.len);
+const ROWCH = { pp: { k:"ppR", g:"Precip prob (%)", l:"Chance", s:"in the period", kind:"prob", unit:"%", title:"Chance of rain in the row's period", csv:"pop_row_pct" },
+                lt: { k:"ltR", g:"Lightning prob (%)", l:"Chance", s:"in the period", kind:"prob", unit:"%", title:"Chance of lightning in the row's period", csv:"ltg_row_pct" } };
+const productParams = o => {
+  const list = shownParams().filter(p => p.kind === "sev" || !o || !o[p.k] || o[p.k].some(v => v !== undefined));
+  if (showLen()) return list;
+  const out = [];
+  for (const p of list){
+    const m = /^(pp|lt)[136]$/.exec(p.k);
+    if (!m){ out.push(p); continue; }
+    if (o && o[ROWCH[m[1]].k] && !out.includes(ROWCH[m[1]])) out.push(ROWCH[m[1]]);
+  }
+  return out;
+};
+const probNote = () => showLen() ? "3 hr and 6 hr probabilities cover the 3 or 6 hours starting at that time; a 1 hr chance appears only on hourly rows and a 3 hr chance only on rows of 3 hours or less."
+  : "Chances cover each row's own period (the hours shown).";
+/* a temperature cell in the exposure products: the range in a block of more than an hour */
+const tempRangeOn = () => !(prefs.fmt && prefs.fmt.trange === false);
+const tempRangeText = (o, i, r) => { if (!tempRangeOn()) return null; const lo = o.tlo && o.tlo[i], hi = o.thi && o.thi[i]; if (!r || r.len < 2 || lo == null || hi == null) return null; const a = Math.round(lo), b = Math.round(hi); return a === b ? String(a) : `${a}–${b}`; };
 /* one model per site: header text plus pages of whole days, each with merged cells clipped to the page */
 /* opt.down: time runs down the page (pages hold fewer days); opt.perDay: one page (or slide) per day */
 function reportModel(list, issued, by, opt){
@@ -3336,7 +3462,7 @@ function reportModel(list, issued, by, opt){
       pages: pages.map(pg => {
         const set = new Set(pg.cols);
         const dayHdr = pg.days.map((d, j) => { const L = dayLabel(rows[d.cols[0]].a, z); const nm = d.dk === dayKey(issued, z) ? "Today" : d.dk === dayKey(issued + 24*H, z) ? "Tomorrow" : L.wd; return { label: d.cols.length >= 3 || opt.down ? `${nm}, ${L.dt}` : L.dt, short: `${L.wd.slice(0, 3)} ${L.dt}`, full: `${L.wd}, ${L.dt}`, n:d.cols.length }; });
-        const times = pg.cols.map(i => ({ t:tlab(rows[i]), sub: rows[i].len > 1 ? rows[i].len + " h" : "", day: pg.days.some(d => d.cols[0] === i) }));
+        const times = pg.cols.map(i => ({ t:tlab(rows[i]), sub: rows[i].len > 1 && showLen() ? rows[i].len + " h" : "", day: pg.days.some(d => d.cols[0] === i) }));
         const groups = [];
         for (const p of productParams(o)){
           let g = groups[groups.length - 1]; if (!g || g.g !== grpLabel(p.g)){ g = { g:grpLabel(p.g), rows:[] }; groups.push(g); }
@@ -3348,7 +3474,7 @@ function reportModel(list, issued, by, opt){
             const len = sp.cov ? spm[own].s - (i - own) : sp.s;
             let n = 1; while (n < len && set.has(i + n)) n++;
             const v = o[p.k][own];
-            const txt = v === undefined ? "–" : p.kind === "sev" ? (v === "-" ? "-" : v) : fmt(p, v, s.id, own);
+            const txt = v === undefined ? "–" : p.kind === "sev" ? (v === "-" ? "-" : v) : (p.k === "t" && PAGE === "exposure" && tempRangeText(o, own, rows[own])) || fmt(p, v, s.id, own);
             cells.push({ text: txt, span:n, fill: v === undefined ? null : tintRGB(p, v), muted: v === undefined, day: times[ci].day });
           });
           g.rows.push({ label: p.kind === "sev" ? (p.k === "ero" ? "WPC excessive rain" : "SPC category") : colLabel(p, s), sub: p.s, cells });
@@ -3435,7 +3561,7 @@ function interactiveReport(list, issued, by, logo, clogo){
   const data = {
     product: productName(list[0] && list[0][0]), issued, by, tz:TZ, units:wuLabel(), expo:!!EXPO,
     constraints: EXPO ? constraintSummary() : "", note: productNote(), summary: PERSONAL ? persSummary() : null,
-    logo: logo ? `data:image/png;base64,${logo.b64}` : null, clogo: clogo ? `data:image/png;base64,${clogo.b64}` : null, clogoName: clogo ? clogo.name : "", orient: PAGE === "exposure" ? (prefs.orient === "down" ? "down" : "across") : null, rows,
+    logo: logo ? `data:image/png;base64,${logo.b64}` : null, clogo: clogo ? `data:image/png;base64,${clogo.b64}` : null, clogoName: clogo ? clogo.name : "", orient: PAGE === "exposure" ? (prefs.orient === "down" ? "down" : "across") : null, noLen: !showLen(), rows,
     sites: list.map(([st, OFs]) => ({
       id:st.id, name: EXPO ? st.point : st.name, point:st.point, lat:st.lat, lon:st.lon,
       qpf: qpfShown() ? (q => q && q.days.length ? { pcts:q.pcts, start:q.startText, days:q.days.map(d => ({ a:d.A, b:d.b, partial:d.partial, lo:d.lo, mid:d.mid, hi:d.hi })) } : null)(qpfDaily(st.id, OFs.o)) : null,
@@ -3446,7 +3572,7 @@ function interactiveReport(list, issued, by, logo, clogo){
             const sp = spm[i]; if (sp.cov) return 0;
             const v = OFs.o[p.k][i];
             if (v === undefined) return [sp.s, null, "–", null];
-            const txt = p.kind === "sev" ? (v === "-" ? "-" : v) : p.kind === "sky" ? skyCat(v) : p.kind === "dir" ? (v == null ? "" : compass(v)) : isWaveHt(p) && v != null ? waveRange(p, v, st.id, i).text : null;
+            const txt = p.kind === "sev" ? (v === "-" ? "-" : v) : p.kind === "sky" ? skyCat(v) : p.kind === "dir" ? (v == null ? "" : compass(v)) : isWaveHt(p) && v != null ? waveRange(p, v, st.id, i).text : p.k === "t" && PAGE === "exposure" ? tempRangeText(OFs.o, i, S.rows[i]) : null;
             return [sp.s, typeof v === "number" ? (p.unit === "in" ? Math.round(v*100)/100 : r2(v)) : v, txt, tintA(p, v)];
           }) };
       }) })),
@@ -3544,7 +3670,7 @@ function reportViewer(){
     const days = dayStarts(), starts = new Set(days.map(d => d.i)), ps = visible();
     let h = `<table class="across"><thead><tr><th class="c0" colspan="2"></th>`;
     days.forEach((d, j) => { const n = (days[j + 1] ? days[j + 1].i : D.rows.length) - d.i; h += `<th colspan="${n}" class="dstart" id="day${j}" style="text-align:left">${esc(d.label)}</th>`; });
-    h += `</tr><tr><th class="c0" style="text-align:left">Group</th><th class="c1" style="text-align:left">Parameter</th>` + D.rows.map((r, i) => `<th class="${starts.has(i) ? "dstart" : ""}" data-ci="${i}">${hm(r.a).slice(0, 2)}${r.len > 1 ? "–" + hm(r.b).slice(0, 2) : ""}${r.len > 1 ? `<small>${r.len} h</small>` : ""}</th>`).join("") + `</tr></thead><tbody>`;
+    h += `</tr><tr><th class="c0" style="text-align:left">Group</th><th class="c1" style="text-align:left">Parameter</th>` + D.rows.map((r, i) => `<th class="${starts.has(i) ? "dstart" : ""}" data-ci="${i}">${hm(r.a).slice(0, 2)}${r.len > 1 ? "–" + hm(r.b).slice(0, 2) : ""}${r.len > 1 && !D.noLen ? `<small>${r.len} h</small>` : ""}</th>`).join("") + `</tr></thead><tbody>`;
     let lastG = null;
     ps.forEach((p, pi) => {
       const n = ps.filter(q => q.group === p.group).length;
@@ -3740,7 +3866,7 @@ function pdfReport(models, logo, opt){
     for (let j = 0; j <= ncol; j++) line(xcol(j), top + (j && !pg.groups.some((g, q) => pg.groups.slice(0, q).reduce((a, b) => a + b.rows.length, 0) === j) ? gh : 0), xcol(j), yb, j ? 0.84 : 0.45, j ? 0.4 : 1);
     line(M, top, right, top, 0.6, 0.6); line(M, top, M, yb, 0.6, 0.6); line(right, top, right, yb, 0.6, 0.6); line(M, yb, right, yb, 0.6, 0.8);
     line(M + dw, top + gh + lh2, M + dw, yb, 0.6, 0.6);
-    text("Time runs down the page. 3 hr and 6 hr probabilities cover the 3 or 6 hours starting at that time; a 1 hr chance appears only on hourly rows and a 3 hr chance only on rows of 3 hours or less.", M, Math.min(Hp - M + 8, yb + 12), 6.5, { color:[125,139,151] });
+    text("Time runs down the page. " + probNote(), M, Math.min(Hp - M + 8, yb + 12), 6.5, { color:[125,139,151] });
   };
   for (const m of models){
     m.pages.forEach((pg, pi) => {
@@ -3821,7 +3947,7 @@ function pdfReport(models, logo, opt){
         for (let j = 0; j <= nd; j++) line(M + lw2 + j*dw, y0, M + lw2 + j*dw, y1, 0.75, 0.4);
         y = y1;
       }
-      text("3 hr and 6 hr probabilities cover the 3 or 6 hours starting at that time; a 1 hr chance appears only on hourly rows and a 3 hr chance only on rows of 3 hours or less." + (PERSONAL && prefs.exp && prefs.exp.marine ? ` Seas, wind waves and swell: the range between the ${ordinal((prefs.seaPct || [25, 75])[0])} and ${ordinal((prefs.seaPct || [25, 75])[1])} percentiles of the wave models, in feet.` : "") + (m.qpf && m.qpf.days.length && pi === 0 ? ` Daily rainfall: 24 h totals ${m.qpf.startText}, the spread of the guidance members around the official forecast.` : ""), M, Math.min(Hp - M, y + 14), fitText("3 hr and 6 hr probabilities cover the 3 or 6 hours starting at that time; a 1 hr chance appears only on hourly rows and a 3 hr chance only on rows of 3 hours or less." + (m.qpf && m.qpf.days.length && pi === 0 ? ` Daily rainfall: 24 h totals ${m.qpf.startText}, the spread of the guidance members around the official forecast.` : ""), W - 2*M, 6.5, false), { color:[125,139,151] });
+      text(probNote() + (PERSONAL && prefs.exp && prefs.exp.marine ? ` Seas, wind waves and swell: the range between the ${ordinal((prefs.seaPct || [25, 75])[0])} and ${ordinal((prefs.seaPct || [25, 75])[1])} percentiles of the wave models, in feet.` : "") + (m.qpf && m.qpf.days.length && pi === 0 ? ` Daily rainfall: 24 h totals ${m.qpf.startText}, the spread of the guidance members around the official forecast.` : ""), M, Math.min(Hp - M, y + 14), fitText(probNote() + (m.qpf && m.qpf.days.length && pi === 0 ? ` Daily rainfall: 24 h totals ${m.qpf.startText}, the spread of the guidance members around the official forecast.` : ""), W - 2*M, 6.5, false), { color:[125,139,151] });
       pages.push(cs.join("\n"));
     });
   }
@@ -3902,7 +4028,7 @@ function pptxReport(models, logo, opt){
       sp += textBox(tx, 0.68*E, twid, 0.55*E, [run(m.sub, 10, { c:"4B5A68" })]);
       const rowsX = g.map(row => `<a:tr h="${rh}">${row.map(c => cell(c, sz)).join("")}</a:tr>`).join("");
       sp += `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${sid++}" name="Forecast table"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${MG}" y="${top}"/><a:ext cx="${Math.round(widths.reduce((a, b) => a + b, 0))}" cy="${tableH}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1"/><a:tblGrid>${widths.map(w => `<a:gridCol w="${Math.round(w)}"/>`).join("")}</a:tblGrid>${rowsX}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
-      sp += textBox(MG, SH - 0.38*E, SW - 2*MG, 0.3*E, [run("3 hr and 6 hr probabilities cover the 3 or 6 hours starting at that time; a 1 hr chance appears only on hourly rows and a 3 hr chance only on rows of 3 hours or less." + (m.pages.length > 1 ? `   Slide ${pi + 1} of ${m.pages.length} for ${m.site.point || m.site.name}.` : ""), 8, { c:"7D8B97" })]);
+      sp += textBox(MG, SH - 0.38*E, SW - 2*MG, 0.3*E, [run(probNote() + (m.pages.length > 1 ? `   Slide ${pi + 1} of ${m.pages.length} for ${m.site.point || m.site.name}.` : ""), 8, { c:"7D8B97" })]);
       slides.push(`${X}<p:sld ${NS}><p:cSld><p:spTree>${grp}${sp}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`);
     });
   }
@@ -4200,7 +4326,7 @@ function rebuildGuidance(){
   S.rows = rowsNow(); S.spanCache = {}; CH.layout = null;
   for (const s of SITES){
     const old = S.G[s.id], G = new SiteGuidance(s, S.TL, S.rows); G.sev = old ? old.sev : []; G.ero = old ? old.ero : []; G.hail = old ? old.hail : [];
-    for (const [d, members, extra] of (S.raw[s.id] || [])){ members.forEach(m => deriveHeights(m, S.TL.n)); G.addSource(d, members, extra); }
+    for (const [d, members, extra] of (S.raw[s.id] || [])){ members.forEach(m => { deriveHeights(m, S.TL.n); deriveTempHeights(m, S.TL.n, (S.tprof || {})[s.id]); }); G.addSource(d, members, extra); }
     S.G[s.id] = G;
   }
   if (!P[prefs.param] && !VIEWS[prefs.param]) prefs.param = "t";
@@ -4277,7 +4403,11 @@ async function loadAll(){
   }).catch(() => {}).finally(scheduleRender));
   if (!PERSONAL){ S.status.hail = { loading:true }; tasks.push((DEMO ? demoHail() : fetchHail()).then(h => { for (const s of SITES) S.G[s.id].hail = h; S.status.hail = { ok:true, note: h.length ? "Days 1-2" : "no hail areas" }; }).catch(() => { S.status.hail = { err:"not reachable" }; }).finally(scheduleRender)); }
   if (!PERSONAL && P.ero){ S.status.ero = { loading:true }; tasks.push((DEMO ? demoERO() : fetchERO()).then(ero => { for (const s of SITES) S.G[s.id].ero = ero; S.status.ero = { ok:true, note: ero.length ? `${new Set(ero.map(x => x.day)).size} days` : "no risk areas" }; }).catch(() => { S.status.ero = { err:"not reachable" }; }).finally(scheduleRender)); }
+  /* temperature constraints above 2 m: the models' temperature profile (GFS, ICON, GEM) */
+  S.tprof = null;
+  if (PAGE === "exposure" && THEIGHTS.length && !DEMO){ S.status.tprof = { loading:true }; tasks.push(fetchTProfile(S.TL).then(tp => { S.tprof = Object.keys(tp).length ? tp : null; S.status.tprof = S.tprof ? { ok:true } : { err:"no profile: standard lapse rate used" }; }).catch(() => { S.status.tprof = { err:"not reachable: standard lapse rate used" }; })); }
   await Promise.allSettled(tasks);
+  if (S.tprof) rebuildGuidance();
   S.loading = false; S.fetchedAt = Date.now(); scheduleRender();
   if (!EXPO && (S.wantBrief || location.hash === "#brief")){ S.wantBrief = false; setTimeout(wantBrief, 400); }
 }

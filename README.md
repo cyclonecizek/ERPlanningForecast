@@ -360,7 +360,21 @@ map); set the
 valid window, the row lengths (below), and any number of
 constraints:
 * wind: height (ft), sustained or peak, at-or-above or above a speed in kt, mph, m/s or km/h,
-* temperature: above or below a value in °F or °C.
+* temperature: above or below a value in °F or °C, at 2 m (leave the height blank) or at a height in ft,
+* lightning: within a radius of the point in nautical miles (5, 10, 20, 30, 50 or any value),
+* rain rate or total, and the SPC hail chance.
+
+**Temperature at a height.** The page asks GFS, ICON and GEM (Open-Meteo) for their temperature at 80, 120 and
+180 m as well as 2 m, averages the change with height over the models that have it, and adds that change to
+every guidance member's 2 m temperature (interpolated to the constraint height; above 180 m the standard
+lapse rate carries on). Without that profile (offline, or the request fails) the standard atmosphere lapse
+rate, 3.6 °F per 1000 ft, is used. Edits to the 2 m temperature move the height probability the same way.
+
+**Lightning within a radius.** Lightning guidance (calibrated thunder, LAMP, MOS) is read as the chance of
+lightning within about 10 nm (SPC's "within 12 miles"). For another radius r the row's chance becomes
+1 - (1 - P10)^(r/10), so 30% within 10 nm gives about 16% within 5 nm and 51% within 20 nm. The exponent grows
+with the radius, not the area, because storms cluster. It's an approximation for planning; it follows your
+lightning edits, and the row can be edited like any other.
 
 Each wind height gets its own sustained/peak rows and graph, and each constraint gets a probability
 row (the chance it's met at any time in the row, from all guidance members), which moves with your
@@ -379,10 +393,16 @@ hours, with the last step running to the end of the window (for example hourly f
 so a step runs on at its own length until the next one can start. With no hourly step, the 1 hr rain and
 lightning rows are left off the products.
 
+**Template file.** **Save template file** downloads everything for the operation in one JSON file: point,
+window, rows, constraints, the customer logo (the image itself) and the product settings (layout, period
+lengths, by-day files, convective gusts). **Open file** on another computer loads it, saves it as a template
+and adds the logo. **Export all** writes every template, each with its logo, in one file.
+
 **Constraint template CSV.** **Save as CSV** downloads the current setup (named in the template box) with one
 row per constraint: `template, operation, point, lat, lon, window_hours, rows, customer_logo, constraint, kind,
 height_ft, operator, value, unit` (`rows` like `1h:24 3h:48 6h:end`; `constraint` is wind, temp, rain or hail;
-`kind` peak/sust for wind, rate/total for rain). **Upload CSV** loads a file (several templates can share one file:
+`kind` peak/sust for wind, rate/total for rain; `height_ft` for wind and temperature; lightning uses
+`constraint` lightning, `operator` within, `value` the radius and `unit` nm). **Open file** loads a CSV (several templates can share one file:
 rows with the same template name belong together), saves each as a template and loads the first. Lines with an
 unknown constraint or no value are skipped and named.
 
@@ -392,10 +412,19 @@ PDF and PowerPoint, with the 45 WS logo top left. Templates remember the logo by
 suite: add the customer's own artwork (SpaceX, NASA, ULA and so on) on each computer, or share it through a
 workspace file.
 
-**Products follow the table layout.** With **Time down** selected, the PDF and PowerPoint put time down the page
+**Temperature ranges and period lengths.** In a block of more than an hour the products show the temperature as a
+range, the guidance's lowest to highest in the block, moved by any edit to the row (for example 72–78).
+**Temperature as a range** in Save and publish (on by default) switches this off to show one number (the warmest
+in a daytime block, the coolest overnight), as before.
+**Show period lengths** in Save and publish (off by default) controls the rest: off, the times have no "3 h"
+labels and rain and lightning each get one "Chance in the period" row for the row's own hours; on, the labels
+and the separate 1, 3 and 6 hr rows come back.
+
+**Products follow the table layout.** With **Time down** selected, the PDF puts time down the page
 (a row per time, a column per parameter, each day named on the left) and the HTML opens that way; with
 **Time across** they keep the usual layout. Two extra files in Save and publish: **PDF, one page per day** and
-**PowerPoint, one slide per day** (16:9, editable table, both logos), each day titled on its page. The planning
+**PowerPoint, one slide per day** (16:9, editable table, both logos), each day titled on its page. These two
+default to time down whatever the table shows; **By-day layout** in the dialog switches them to time across. The planning
 forecast's own PDF keeps time across.
 
 ## Leadership quick look

@@ -455,10 +455,10 @@ document.addEventListener("DOMContentLoaded", function(){
       <span class="tplsave"><input id="tplName" placeholder="Template name" maxlength="60" autocomplete="off" aria-label="Template name"><button class="btn" type="button" id="tplSave">Save current as template</button></span>
       <button class="btn ghost" type="button" id="tplDel">Delete</button>
       <span class="sp"></span>
-      <button class="btn ghost" type="button" id="tplCsv" title="The current point, window, rows and constraints as a CSV (name it in the box first)">Save as CSV</button>
-      <span class="btn ghost fileb" title="Load a constraint template CSV (it is also saved as a template)">Upload CSV<input type="file" id="tplCsvIn" accept=".csv,text/csv" aria-label="Upload a constraint template CSV"></span>
-      <button class="btn ghost" type="button" id="tplExport" title="Download all your templates to share with other forecasters">Export all</button>
-      <span class="btn ghost fileb">Import<input type="file" id="tplImport" accept=".json,application/json" aria-label="Import templates"></span>
+      <button class="btn ghost" type="button" id="tplFile" title="Everything in one file to keep or pass on: point, window, rows, constraints, customer logo and product settings (name it in the box first)">Save template file</button>
+      <button class="btn ghost" type="button" id="tplCsv" title="The point, window, rows and constraints as a CSV for Excel (no logo)">Save as CSV</button>
+      <span class="btn ghost fileb" title="Open a template file (.json) or a constraint CSV: it is saved as a template and loaded">Open file<input type="file" id="tplOpen" accept=".json,application/json,.csv,text/csv" aria-label="Open a template file or CSV"></span>
+      <button class="btn ghost" type="button" id="tplExport" title="All your templates, with their logos, in one file to share with other forecasters">Export all</button>
     </div>
     <div class="esrow tplrow clogorow">
       <strong>Customer logo</strong>
@@ -501,7 +501,7 @@ document.addEventListener("DOMContentLoaded", function(){
     <div class="cons">
       <h3 id="expConsTitle">Constraints</h3>
       <div id="expCons"></div>
-      <div class="actions"><button class="btn" type="button" id="addWind">+ Wind constraint</button><button class="btn" type="button" id="addTemp">+ Temperature constraint</button><button class="btn" type="button" id="addRain">+ Rain constraint</button><button class="btn" type="button" id="addHail">+ Hail (SPC)</button><button class="btn" type="button" id="addRx" hidden>+ Prescription criterion</button></div>
+      <div class="actions"><button class="btn" type="button" id="addWind">+ Wind constraint</button><button class="btn" type="button" id="addTemp">+ Temperature constraint</button><button class="btn" type="button" id="addRain">+ Rain constraint</button><button class="btn" type="button" id="addLtg">+ Lightning constraint</button><button class="btn" type="button" id="addHail">+ Hail (SPC)</button><button class="btn" type="button" id="addRx" hidden>+ Prescription criterion</button></div>
     </div>
   </section>
   <section class="panel editor" aria-label="Graph editor">
@@ -587,7 +587,7 @@ document.addEventListener("DOMContentLoaded", function(){
 <dialog id="pubDlg">
   <form method="dialog" class="dlg" id="pubForm">
     <h2>Save and publish</h2>
-    <p class="sub">Downloads the official forecast. Points you haven't edited go out as guidance. The PDF and PowerPoint follow the table's layout (<span id="pubOrient">time across</span>); the HTML opens that way too.</p>
+    <p class="sub">Downloads the official forecast. Points you haven't edited go out as guidance. The PDF follows the table's layout (<span id="pubOrient">time across</span>) and the HTML opens that way too; the by-day PDF and PowerPoint use the by-day layout below (time down unless you change it).</p>
     <fieldset><legend>Forecast points</legend><div class="opts" id="pubSites"></div></fieldset>
     <fieldset><legend>Files</legend><div class="opts">
       <label><input type="checkbox" id="fmtX" checked> Excel workbook</label>
@@ -596,6 +596,9 @@ document.addEventListener("DOMContentLoaded", function(){
       <label><input type="checkbox" id="fmtH" checked> HTML page</label>
       <label><input type="checkbox" id="fmtPD"> PDF, one page per day</label>
       <label><input type="checkbox" id="fmtPP"> PowerPoint, one slide per day</label>
+      <label title="On: blocks longer than an hour show the temperature as a range, low to high (e.g. 72–78). Off: one number (the warmest in a daytime block, the coolest overnight)"><input type="checkbox" id="fmtTR" checked> Temperature as a range</label>
+      <label title="Off: no 3 h / 6 h labels under the times and one chance row for each period. On: the labels and the separate 1, 3 and 6 hr chance rows"><input type="checkbox" id="fmtLen"> Show period lengths</label>
+      <label>By-day layout <select id="fmtDayOrient" aria-label="Layout of the by-day PDF and PowerPoint"><option value="down">Time down</option><option value="across">Time across</option></select></label>
     </div></fieldset>
     <fieldset><legend>Forecaster</legend><input type="text" id="pubInit" maxlength="5" placeholder="Init" required></fieldset>
     <div class="qc" id="qc"></div>
@@ -604,10 +607,10 @@ document.addEventListener("DOMContentLoaded", function(){
 </dialog>
 <div class="toast" id="toast"></div>
 <script>window.PAGE = "exposure";</script>
-<script src="guidance.js?v=e662c47a29"></script>
+<script src="guidance.js?v=339bd2b942"></script>
 <script src="basemap.js?v=7b27564e42"></script>
 <script src="pointmap.js?v=e5d23f117a"></script>
 <script src="convgust.js?v=3e8fa19e16"></script>
-<script src="planning-app.js?v=3065ff2328"></script>
+<script src="planning-app.js?v=60a4948541"></script>
 </body>
 </html>

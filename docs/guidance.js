@@ -24,6 +24,12 @@ const stationsNow = () => [...new Set(SITES.map(s => s.stn).filter(Boolean))];
 /* heights (ft) that get sustained and peak winds; the exposure page sets its own */
 const HEIGHTS = [54, 200];
 const hkeys = () => HEIGHTS.flatMap(ft => ["s" + ft, "g" + ft]);
+/* heights (ft) of the exposure page's temperature constraints above the 2 m level; a member's temperature
+   there is its 2 m temperature plus the model temperature profile (see fetchTProfile), or the standard
+   atmosphere lapse rate when no profile is in */
+const THEIGHTS = [];
+const LAPSE_F = -3.57;   /* °F per 1000 ft, standard atmosphere */
+const Z2FT = 6.56;       /* the 2 m level in ft */
 /* points in hires.json (pipeline/planning_hires.py); other points use the nearest within 15 km */
 const PIPE_POINTS = {
   "ksc-inland":[28.6150,-80.6945], "ksc-pads":[28.6272,-80.6208], "cape-inland":[28.4686,-80.5667], "cape-pad37":[28.5314,-80.5650], "patrick":[28.2349,-80.6101],
@@ -271,6 +277,47 @@ function deriveHeights(m, n, force){
     m[sk] = S; m[gk] = G;
   }
   return m;
+}
+
+/* temperature at THEIGHTS from the member's 2 m temperature plus the profile's change with height
+   (prof: { lv: [[ft, dT array on the timeline], ...] } sorted by height, from fetchTProfile) */
+function deriveTempHeights(m, n, prof){
+  if (!THEIGHTS.length || !m.t) return m;
+  const lv = prof && prof.lv && prof.lv.length ? [[Z2FT, null], ...prof.lv] : null;
+  for (const ft of THEIGHTS){
+    const out = new Array(n).fill(null);
+    for (let i = 0; i < n; i++){
+      const t0 = m.t[i]; if (t0 == null) continue;
+      let d = LAPSE_F*(ft - Z2FT)/1000;
+      if (lv){
+        const dt = j => j === 0 ? 0 : lv[j][1][i];
+        let j = 1; while (j < lv.length && lv[j][0] < ft) j++;
+        if (j < lv.length){ const a = dt(j - 1), b = dt(j); if (a != null && b != null) d = a + (b - a)*(ft - lv[j - 1][0])/(lv[j][0] - lv[j - 1][0]); }
+        else { const top = lv[lv.length - 1], tb = top[1][i]; if (tb != null) d = tb + LAPSE_F*(ft - top[0])/1000; }
+      }
+      out[i] = t0 + d;
+    }
+    m["t" + ft] = out;
+  }
+  return m;
+}
+/* the models' temperature change from 2 m to 80, 120 and 180 m (GFS, ICON, GEM), averaged over the models
+   that have it, per point: { [site id]: { lv: [[262, dT[]], [394, dT[]], [591, dT[]]] } } */
+const TPROF_MODELS = ["gfs_seamless", "icon_seamless", "gem_seamless"];
+async function fetchTProfile(TL){
+  const vars = "temperature_2m,temperature_80m,temperature_120m,temperature_180m", lvls = [[80, 262.5], [120, 393.7], [180, 590.6]];
+  const one = async model => { try { return await getJSON(omURL("https://api.open-meteo.com/v1/forecast", model, vars), 30000); } catch (e) { return null; } };
+  const res = await Promise.all(TPROF_MODELS.map(one)), out = {};
+  SITES.forEach((site, si) => {
+    const acc = lvls.map(() => ({ s: new Array(TL.n).fill(0), c: new Array(TL.n).fill(0) }));
+    for (const js of res){
+      if (!js) continue; const hr = ((Array.isArray(js) ? js[si] : js) || {}).hourly || {}; const tm = hr.time || [], t2 = hr.temperature_2m || [];
+      lvls.forEach(([mz], k) => { const a = hr[`temperature_${mz}m`] || []; for (let j = 0; j < tm.length; j++){ const i = TL.idx(tm[j]*1000); if (i < 0 || i >= TL.n || a[j] == null || t2[j] == null) continue; acc[k].s[i] += a[j] - t2[j]; acc[k].c[i]++; } });
+    }
+    const lv = lvls.map(([, ft], k) => [ft, acc[k].s.map((v, i) => acc[k].c[i] ? v/acc[k].c[i] : null)]).filter(([, a]) => a.some(v => v != null));
+    if (lv.length) out[site.id] = { lv: lv.map(([ft, a]) => [ft, fillGaps(a, 6)]) };
+  });
+  return out;
 }
 
 /* ---------- fetching ---------- */
@@ -832,6 +879,12 @@ function blockOf(m, row, TL){
     o.td = agg(m.td, "mean"); o.wbgt = agg(m.wbgt, "max"); o.sky = agg(m.sky, "mean");
     hk.forEach(k => o[k] = m[k] ? agg(m[k], "max") : null); o.vmin = agg(m.vis, "min");
   }
+  /* temperature at the constraint heights: highest and lowest in the row */
+  for (const ft of THEIGHTS){
+    const a = m["t" + ft]; let mx = null, mn = null;
+    for (const i of rng){ const b0 = m.t[i]; if (b0 == null) continue; const v = a && a[i] != null ? a[i] : b0 + LAPSE_F*(ft - Z2FT)/1000; mx = mx == null ? v : Math.max(mx, v); mn = mn == null ? v : Math.min(mn, v); }
+    o["tmax" + ft] = mx; o["tmin" + ft] = mn;
+  }
   let u = 0, v = 0, nn = 0; for (const i of (row.len === 1 ? [rng[0]] : rng)){ const d = m.d10[i], s = m.s10[i]; if (d == null || s == null) continue; const w = Math.max(0.3, s); u += -Math.sin(d*Math.PI/180)*w; v += -Math.cos(d*Math.PI/180)*w; nn++; }
   o.du = nn ? u/nn : null; o.dv = nn ? v/nn : null;
   const mx = ks => { const v = ks.map(k => o[k]).filter(x => x != null); return v.length ? Math.max(...v) : null; };
@@ -993,7 +1046,7 @@ function aggregate(G, prefs){
   const val = {}, srcv = {}, band = {}, mem = {}, wband = {};
   /* wave heights show as a range between two percentiles of the wave models (25th to 75th unless changed) */
   const SP = Array.isArray(prefs.seaPct) && prefs.seaPct.length === 2 ? prefs.seaPct.map(Number) : [25, 75];
-  const scal = ["t","td","wbgt","sky","qpf", ...hkeys(), ...(FIRE ? FIRE_KEYS : []), ...(PERS ? ["rh", ...MARINE_KEYS] : RHROW ? ["rh"] : [])];
+  const scal = ["t","td","wbgt","sky","qpf","tmax","tmin", ...hkeys(), ...(FIRE ? FIRE_KEYS : []), ...(PERS ? ["rh", ...MARINE_KEYS] : RHROW ? ["rh"] : [])];
   for (const k of [...scal, "dir", ...(FIRE ? ["tdir"] : [])]){ val[k] = []; srcv[k] = {}; band[k] = []; }
   for (const k of new Set(["tmax","tmin","smax","gmax","vmin", ...PARAMS.filter(p => p.ex).map(p => p.ex)])) mem[k] = [];
   /* the sources each parameter blends (see blend by parameter) */
